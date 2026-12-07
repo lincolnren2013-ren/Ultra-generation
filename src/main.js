@@ -571,9 +571,12 @@ function simTick() {
     pushInput(me, input)
     stepMatch(localMatch, 1 / 60)
     const shot = snapshot(localMatch, selfId)
-    if (shot.events && shot.events.length) visualEvents.push(...shot.events)
     snap = shot
     predicted = localMatch.players.get(selfId)
+    if (shot.events && shot.events.length) {
+      visualEvents.push(...shot.events)
+      handleEvents(shot.events)
+    }
     if (predicted && predicted.justShot) {
       const spec = CHARS[predicted.character]
       view.localFire(predicted.justShot, spec.color)
@@ -865,7 +868,7 @@ if (debug) {
       if (typeof yaw === 'number') look.yaw = yaw
       snap = snapshot(localMatch, selfId)
     },
-    stillTarget(x, z) {
+    stillTarget(x, z, yaw) {
       if (!localMatch) return null
       const bot = [...localMatch.players.values()].find((p) => p.team !== predicted.team && p.alive)
       if (!bot) return null
@@ -873,6 +876,7 @@ if (debug) {
       bot.pos.z = z
       bot.pos.y = 0
       bot.vel = { x: 0, y: 0, z: 0 }
+      if (typeof yaw === 'number') bot.yaw = yaw
       bot.invuln = 0
       bot.isBot = false
       snap = snapshot(localMatch, selfId)

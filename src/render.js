@@ -297,15 +297,25 @@ export function createView(canvas) {
   const muzzleForward = new THREE.Vector3()
   const muzzleQuat = new THREE.Quaternion()
   const parentQuat = new THREE.Quaternion()
-  function pointMuzzle(actor) {
+  const muzzleUp = new THREE.Vector3()
+  const muzzleHint = new THREE.Vector3()
+  const rollQuat = new THREE.Quaternion()
+  function pointMuzzle(actor, pitch) {
     const mount = actor.gunMount
     const parent = mount.parent
     if (!parent) return
     actor.group.updateWorldMatrix(true, false)
     parent.updateWorldMatrix(true, false)
+    const aim = pitch || 0
+    muzzleForward.set(0, Math.sin(aim), Math.cos(aim)).transformDirection(actor.group.matrixWorld).normalize()
     muzzleAxis.set(0, 0, actor.muzzleSign < 0 ? -1 : 1)
-    muzzleForward.set(0.45, -0.05, 1).transformDirection(actor.group.matrixWorld).normalize()
     muzzleQuat.setFromUnitVectors(muzzleAxis, muzzleForward)
+    muzzleUp.set(0, 1, 0).applyQuaternion(muzzleQuat).projectOnPlane(muzzleForward)
+    muzzleHint.set(0, 1, 0).projectOnPlane(muzzleForward)
+    if (muzzleUp.lengthSq() > 1e-6 && muzzleHint.lengthSq() > 1e-6) {
+      rollQuat.setFromUnitVectors(muzzleUp.normalize(), muzzleHint.normalize())
+      muzzleQuat.premultiply(rollQuat)
+    }
     parent.getWorldQuaternion(parentQuat)
     mount.quaternion.copy(parentQuat.invert()).multiply(muzzleQuat)
   }
@@ -351,10 +361,10 @@ export function createView(canvas) {
       actor.body.rotation.set(0, 0, 0)
     }
     actor.group.position.set(pose.x, pose.y + (pose.alive || actor.skinned ? 0 : -0.25), pose.z)
-    actor.group.rotation.y = pose.yaw
+    actor.group.rotation.y = actor.skinned ? pose.yaw + Math.PI : pose.yaw
     actor.group.rotation.z = actor.skinned ? 0 : (pose.alive ? run * 0.04 : 1.15)
     if (actor.skinned) actor.group.rotation.x = 0
-    if (actor.skinned && actor.gunMount && (pose.menu || speed < 0.3)) pointMuzzle(actor)
+    if (actor.skinned && actor.gunMount && pose.alive !== false) pointMuzzle(actor, aim)
     const phase = pose.phased > 0
     if (actor.skinMats) {
       const fade = actor.phaseFade && phase ? 0.32 : 1
@@ -456,7 +466,7 @@ export function createView(canvas) {
       }
       preview.actor.group.visible = true
       poseActor(preview.actor, {
-        x: 0, y: stand, z: previewZ, yaw: Math.atan2(camX, camZ - previewZ), vx: 0, vz: 0, alive: true, visible: true, phased: 0, pitch: 0, menu: true,
+        x: 0, y: stand, z: previewZ, yaw: Math.atan2(camX, camZ - previewZ) + 0.62 - Math.PI, vx: 0, vz: 0, alive: true, visible: true, phased: 0, pitch: 0, menu: true,
       }, dt, now)
       for (const actor of actors.values()) {
         actor.group.visible = false

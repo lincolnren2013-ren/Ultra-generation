@@ -466,8 +466,8 @@ function makeAnim(rig) {
     readyRifle() {
       const arm = rig.getObjectByName('mixamorigRightArm')
       const fore = rig.getObjectByName('mixamorigRightForeArm')
-      if (arm) arm.rotation.set(1.4, -0.4, -0.2)
-      if (fore) fore.rotation.set(0.1, 0, -1.2)
+      if (arm) arm.rotation.set(0.5, 0, -1.2)
+      if (fore) fore.rotation.set(-0.2, 0, -0.6)
     },
     beginRise() {
       const up = actions.getup
@@ -530,7 +530,7 @@ function makeAnim(rig) {
       this.wasAlive = true
       actions.getup.paused = false
       this.locomote(pose, dt, now)
-      if (this.current === 'idle') this.readyRifle()
+      this.readyRifle()
     },
   }
 }
