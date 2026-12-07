@@ -125,7 +125,7 @@ function len3(x, y, z) {
 }
 
 export function createMatch(modeId = 'koth') {
-  const mode = MODES[modeId] ? modeId : 'koth'
+  const mode = Object.hasOwn(MODES, modeId) ? modeId : 'koth'
   const spec = MODES[mode]
   const points = {}
   for (const id of spec.points) {
@@ -165,7 +165,7 @@ export function createMatch(modeId = 'koth') {
 }
 
 export function spawnFighter(match, opts) {
-  const character = CHARS[opts.character] ? opts.character : 'vesper'
+  const character = Object.hasOwn(CHARS, opts.character) ? opts.character : 'vesper'
   const team = opts.team === 1 ? 1 : 0
   const spot = takeSpawn(match, team)
   const w = WEAPONS[CHARS[character].weapon]

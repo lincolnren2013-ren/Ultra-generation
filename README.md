@@ -11,7 +11,7 @@ npm run dev
 
 Open http://localhost:5173
 
-`npm test` runs the simulation checks. `npm start` is the same server as `npm run dev`.
+`npm test` runs the simulation checks. `npm run build` writes the production page into `dist`. `npm start` serves that build and the match socket. It does not start the Vite development server.
 
 ## A second player
 

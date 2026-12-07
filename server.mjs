@@ -1,8 +1,8 @@
 import http from 'node:http'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
-import { createServer as createViteServer } from 'vite'
 import { BOT_NAMES, CHAR_ORDER, CHARS, DT, MODES } from './src/shared/defs.js'
 import { thinkBot } from './src/shared/bots.js'
 import {
@@ -11,6 +11,11 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT) || 5173
+const DEV = process.argv.includes('--dev')
+const DIST = path.join(__dirname, 'dist')
+const MAX_SOCKETS = 160
+const MAX_PAYLOAD = 8 * 1024
+const MAX_MESSAGES_PER_SEC = 120
 const rooms = new Map()
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -31,7 +36,7 @@ function makeCode() {
 
 function makeRoom(mode) {
   const code = makeCode()
-  const match = createMatch(MODES[mode] ? mode : 'koth')
+  const match = createMatch(Object.hasOwn(MODES, mode) ? mode : 'koth')
   match.think = thinkBot
   const room = {
     code,
@@ -141,7 +146,7 @@ function addHuman(room, ws, msg) {
   if (team < 0) return { error: 'Room is full.' }
   const count = [...room.match.players.values()].filter((p) => p.team === team).length
   if (count >= 2 && !removeBot(room, team)) return { error: 'Room is full.' }
-  const character = CHARS[msg.character] ? msg.character : 'vesper'
+  const character = Object.hasOwn(CHARS, msg.character) ? msg.character : 'vesper'
   const id = `p${room.nextId++}`
   const fighter = spawnFighter(room.match, {
     id,
@@ -163,26 +168,161 @@ function begin(room) {
   broadcastState(room)
 }
 
-const httpServer = http.createServer()
-const vite = await createViteServer({
-  root: __dirname,
-  server: { middlewareMode: true, hmr: false },
-  appType: 'spa',
-})
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.glb': 'model/gltf-binary',
+  '.fbx': 'application/octet-stream',
+  '.ico': 'image/x-icon',
+  '.map': 'application/json',
+}
 
-httpServer.on('request', (req, res) => {
-  vite.middlewares(req, res, () => {
-    res.statusCode = 404
-    res.end('not found')
+function contentType(file) {
+  return MIME[path.extname(file).toLowerCase()] || 'application/octet-stream'
+}
+
+function fileInDist(rel) {
+  const root = path.resolve(DIST)
+  const file = path.resolve(root, rel)
+  if (file !== root && !file.startsWith(root + path.sep)) return null
+  return file
+}
+
+function serveStatic(req, res) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.statusCode = 405
+    res.end('method not allowed')
+    return
+  }
+  let pathname = '/'
+  try { pathname = new URL(req.url || '/', 'http://localhost').pathname } catch {
+    res.statusCode = 400
+    res.end('bad request')
+    return
+  }
+  let rel
+  try { rel = decodeURIComponent(pathname) } catch {
+    res.statusCode = 400
+    res.end('bad request')
+    return
+  }
+  rel = rel.replace(/^\/+/, '')
+  if (!rel || rel.endsWith('/')) rel += 'index.html'
+  if (rel.split('/').includes('..')) {
+    res.statusCode = 403
+    res.end('forbidden')
+    return
+  }
+  const file = fileInDist(rel)
+  if (!file) {
+    res.statusCode = 403
+    res.end('forbidden')
+    return
+  }
+  fs.stat(file, (err, stat) => {
+    const ext = path.extname(rel)
+    const target = !err && stat.isFile() ? file : (!ext ? path.join(DIST, 'index.html') : null)
+    if (!target) {
+      res.statusCode = 404
+      res.end('not found')
+      return
+    }
+    fs.stat(target, (targetErr, targetStat) => {
+      if (targetErr || !targetStat.isFile()) {
+        res.statusCode = 404
+        res.end('not found')
+        return
+      }
+      res.setHeader('Content-Type', contentType(target))
+      res.setHeader('Content-Length', targetStat.size)
+      if (req.method === 'HEAD') {
+        res.end()
+        return
+      }
+      fs.createReadStream(target).pipe(res)
+    })
   })
-})
+}
 
-const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false })
+function knownMessage(ws, msg) {
+  if ((msg.t === 'create' || msg.t === 'join') && msg.character != null && !Object.hasOwn(CHARS, msg.character)) {
+    send(ws, { t: 'error', message: 'Unknown character.' })
+    return false
+  }
+  if (msg.t === 'create' && msg.mode != null && !Object.hasOwn(MODES, msg.mode)) {
+    send(ws, { t: 'error', message: 'Unknown mode.' })
+    return false
+  }
+  return true
+}
+
+function allowMessage(ws) {
+  const now = Date.now()
+  if (!ws.rateStart || now - ws.rateStart >= 1000) {
+    ws.rateStart = now
+    ws.rateCount = 0
+  }
+  ws.rateCount += 1
+  return ws.rateCount <= MAX_MESSAGES_PER_SEC
+}
+
+function originAllowed(req) {
+  const origin = req.headers.origin
+  const host = req.headers.host
+  if (typeof origin !== 'string' || typeof host !== 'string' || !origin || !host) return false
+  try {
+    return new URL(origin).host === host
+  } catch {
+    return false
+  }
+}
+
+function refuseUpgrade(socket) {
+  if (socket.writable) socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+  socket.destroy()
+}
+
+const httpServer = http.createServer()
+
+if (DEV) {
+  const { createServer } = await import('vite')
+  const vite = await createServer({
+    root: __dirname,
+    server: { middlewareMode: true, hmr: false },
+    appType: 'spa',
+  })
+  httpServer.on('request', (req, res) => {
+    vite.middlewares(req, res, () => {
+      res.statusCode = 404
+      res.end('not found')
+    })
+  })
+} else {
+  if (!fs.existsSync(path.join(DIST, 'index.html'))) {
+    console.error('Missing dist/index.html. Run npm run build first.')
+    process.exit(1)
+  }
+  httpServer.on('request', serveStatic)
+}
+
+const wss = new WebSocketServer({
+  noServer: true,
+  perMessageDeflate: false,
+  maxPayload: MAX_PAYLOAD,
+})
 httpServer.on('upgrade', (req, socket, head) => {
   let pathname = '/'
-  try { pathname = new URL(req.url, 'http://localhost').pathname } catch { /* ignore */ }
-  if (pathname !== '/ws') {
-    socket.destroy()
+  try { pathname = new URL(req.url || '/', 'http://localhost').pathname } catch {
+    refuseUpgrade(socket)
+    return
+  }
+  if (pathname !== '/ws' || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS) {
+    refuseUpgrade(socket)
     return
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
@@ -190,9 +330,11 @@ httpServer.on('upgrade', (req, socket, head) => {
 
 wss.on('connection', (ws) => {
   ws.on('message', (data) => {
+    if (!allowMessage(ws)) return
     let msg
     try { msg = JSON.parse(data.toString()) } catch { return }
-    if (!msg || typeof msg !== 'object') return
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return
+    if (!knownMessage(ws, msg)) return
     if (msg.t === 'ping') {
       send(ws, { t: 'pong', at: msg.at })
       return

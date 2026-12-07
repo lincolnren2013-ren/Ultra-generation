@@ -22,8 +22,8 @@ const errorEl = document.getElementById('menu-error')
 
 let mode = localStorage.getItem('ug-mode') || 'koth'
 let character = localStorage.getItem('ug-char') || 'vesper'
-if (!CHARS[character]) character = 'vesper'
-if (!MODES[mode]) mode = 'koth'
+if (!Object.hasOwn(CHARS, character)) character = 'vesper'
+if (!Object.hasOwn(MODES, mode)) mode = 'koth'
 nameInput.value = localStorage.getItem('ug-name') || 'Runner'
 if (params.get('room')) codeInput.value = params.get('room').toUpperCase()
 

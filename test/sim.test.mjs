@@ -392,6 +392,15 @@ test('bots skip abilities in the opening Light and use them while Crushing', () 
   assert.equal(hard.hunt === 'm' || hard.hunt === 'h' || hard.players.has(hard.hunt), true)
 })
 
+test('inherited object keys are not modes or characters', () => {
+  for (const key of ['constructor', '__proto__', 'toString']) {
+    const match = createMatch(key)
+    assert.equal(match.mode, 'koth')
+    const fighter = spawnFighter(match, { id: 'p', name: 'P', team: 0, character: key })
+    assert.equal(fighter.character, 'vesper')
+  }
+})
+
 test('look direction matches yaw zero as north', () => {
   const d = lookDir(0, 0)
   assert.ok(Math.abs(d.x) < 1e-6)
