@@ -115,6 +115,7 @@ function buildRoster() {
 
 buildModes()
 buildRoster()
+connect()
 
 function connect() {
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return
@@ -132,12 +133,24 @@ function connect() {
     try { msg = JSON.parse(ev.data) } catch { return }
     if (msg.t === 'state') onState(msg)
     else if (msg.t === 'lobby') onLobby(msg)
-    else if (msg.t === 'error') showError(msg.message)
-    else if (msg.t === 'pong' && msg.at) ping = performance.now() - msg.at
+    else if (msg.t === 'error') {
+      showError(msg.message)
+      if (!playing) restoreMenu()
+    } else if (msg.t === 'pong' && msg.at) ping = performance.now() - msg.at
   })
   ws.addEventListener('close', () => {
     if (playing) hud.announce('Link lost')
+    else if (menu.hidden) restoreMenu()
   })
+}
+
+function restoreMenu() {
+  engaged = false
+  menu.hidden = false
+  hudEl.hidden = true
+  gate.hidden = true
+  document.getElementById('deploy').disabled = false
+  document.getElementById('host').disabled = false
 }
 
 function send(msg) {
@@ -161,7 +174,16 @@ function deploy(quick) {
   })
 }
 
-document.getElementById('deploy').addEventListener('click', () => { audio.ui(); deploy(true) })
+document.getElementById('deploy').addEventListener('click', () => {
+  audio.ui()
+  engaged = true
+  gate.hidden = true
+  menu.hidden = true
+  hudEl.hidden = false
+  const lock = canvas.requestPointerLock?.()
+  if (lock && typeof lock.catch === 'function') lock.catch(() => {})
+  deploy(true)
+})
 document.getElementById('host').addEventListener('click', () => { audio.ui(); deploy(false) })
 document.getElementById('join').addEventListener('submit', (e) => {
   e.preventDefault()
@@ -323,7 +345,7 @@ function onState(msg) {
   menu.hidden = true
   lobby.hidden = true
   hudEl.hidden = false
-  if (!engaged && msg.phase !== 'end') gate.hidden = false
+  gate.hidden = engaged || msg.phase === 'end'
   if (msg.phase === 'play' && introUntil === 0) {
     const me = msg.players.find((p) => p.id === selfId)
     if (me && CHARS[me.character]) introUntil = performance.now() + 6500

@@ -271,15 +271,24 @@ function allowMessage(ws) {
   return ws.rateCount <= MAX_MESSAGES_PER_SEC
 }
 
+function hostName(value) {
+  if (typeof value !== 'string' || !value) return ''
+  const first = value.split(',')[0].trim()
+  try {
+    return new URL(first.includes('://') ? first : `http://${first}`).hostname
+  } catch {
+    return ''
+  }
+}
+
 function originAllowed(req) {
   const origin = req.headers.origin
-  const host = req.headers.host
-  if (typeof origin !== 'string' || typeof host !== 'string' || !origin || !host) return false
-  try {
-    return new URL(origin).host === host
-  } catch {
-    return false
-  }
+  if (typeof origin !== 'string' || !origin) return false
+  let name = ''
+  try { name = new URL(origin).hostname } catch { return false }
+  if (!name) return false
+  const forwarded = req.headers['x-forwarded-host']
+  return name === hostName(req.headers.host) || name === hostName(forwarded)
 }
 
 function refuseUpgrade(socket) {
@@ -288,7 +297,8 @@ function refuseUpgrade(socket) {
 }
 
 const httpServer = http.createServer()
-const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+const hosted = process.env.VERCEL === '1'
+const isEntry = !hosted && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
 if (isEntry && DEV) {
   const { createServer } = await import('vite')
@@ -329,7 +339,7 @@ httpServer.on('upgrade', (req, socket, head) => {
     refuseUpgrade(socket)
     return
   }
-  const socketPath = pathname === '/api/ws' || pathname === '/ws' || pathname === '/'
+  const socketPath = !isEntry || !pathname || pathname === '/' || pathname.endsWith('/ws')
   if (!socketPath || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS) {
     refuseUpgrade(socket)
     return

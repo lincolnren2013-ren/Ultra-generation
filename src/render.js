@@ -1,9 +1,4 @@
 import * as THREE from 'three'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { CHARS, PIXELS } from './shared/defs.js'
 import { buildActor, buildArena, buildEnvironment, buildMelee, buildViewArm, buildWeapon, environmentScene, padMesh, relicMesh, textSprite } from './look.js'
 
@@ -158,32 +153,12 @@ export function createView(canvas) {
   scene.add(menuPad)
   let matchPixels = false
 
-  let composer = null
-  let ssao = null
-  function ensureComposer() {
-    if (composer) return composer
-    composer = new EffectComposer(renderer)
-    composer.addPass(new RenderPass(scene, camera))
-    ssao = new SSAOPass(scene, camera, window.innerWidth, window.innerHeight)
-    ssao.kernelRadius = 0.55
-    ssao.minDistance = 0.001
-    ssao.maxDistance = 0.14
-    composer.addPass(ssao)
-    const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.42, 0.84)
-    composer.addPass(bloom)
-    composer.addPass(new OutputPass())
-    composer.setSize(window.innerWidth, window.innerHeight)
-    return composer
-  }
-
   function resize() {
     const w = window.innerWidth
     const h = window.innerHeight
     camera.aspect = w / Math.max(1, h)
     camera.updateProjectionMatrix()
     renderer.setSize(w, h)
-    if (composer) composer.setSize(w, h)
-    if (ssao) ssao.setSize(w, h)
   }
   window.addEventListener('resize', resize)
 
@@ -726,7 +701,7 @@ export function createView(canvas) {
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
       renderer.setSize(window.innerWidth, window.innerHeight)
     }
-    ensureComposer().render()
+    renderer.render(scene, camera)
   }
 
   function syncWorld(snap, dt) {
