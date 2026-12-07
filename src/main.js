@@ -519,6 +519,29 @@ function handleEvents(events) {
   }
 }
 
+const kick = { pitch: 0, yaw: 0, recover: 8 }
+
+function settleKick(dt) {
+  if (!kick.pitch && !kick.yaw) return
+  const k = 1 - Math.exp(-kick.recover * dt)
+  const dp = kick.pitch * k
+  const dy = kick.yaw * k
+  kick.pitch -= dp
+  kick.yaw -= dy
+  look.pitch -= dp
+  look.yaw -= dy
+}
+
+function addKick(weapon, aim) {
+  const p = weapon.recoil * (aim ? 0.01 : 0.016)
+  const y = (Math.random() * 2 - 1) * weapon.recoilYaw * 0.06
+  kick.pitch += p
+  kick.yaw += y
+  kick.recover = weapon.recover || 8
+  look.pitch += p
+  look.yaw += y
+}
+
 function sampleInput() {
   const control = engaged && !paused
   const forward = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
@@ -544,6 +567,7 @@ function sampleInput() {
 function simTick() {
   if (!playing || !snap || !predicted || !engaged || paused) return
   if (snap.phase === 'end' || snap.phase === 'lobby') return
+  settleKick(1 / 60)
   if (localMatch) {
     const me = localMatch.players.get(selfId)
     if (!me) return
@@ -560,8 +584,7 @@ function simTick() {
       view.localFire(predicted.justShot, spec.color)
       const weapon = WEAPONS[predicted.weaponId] || WEAPONS[spec.weapon]
       audio.shot(weapon.audio || weapon.id)
-      look.pitch += weapon.recoil * (input.aim ? 0.035 : 0.055)
-      look.yaw += (Math.random() * 2 - 1) * weapon.recoilYaw * 0.35
+      addKick(weapon, input.aim)
     }
     return
   }
@@ -579,8 +602,7 @@ function simTick() {
     view.localFire(predicted.justShot, spec.color)
     const weapon = WEAPONS[predicted.weaponId] || WEAPONS[spec.weapon]
     audio.shot(weapon.audio || weapon.id)
-    look.pitch += weapon.recoil * (input.aim ? 0.035 : 0.055)
-    look.yaw += (Math.random() * 2 - 1) * weapon.recoilYaw * 0.35
+    addKick(weapon, input.aim)
   }
 }
 
@@ -797,6 +819,19 @@ if (debug) {
       predicted.vel.z = 0
       if (typeof yaw === 'number') look.yaw = yaw
       snap = snapshot(localMatch, selfId)
+    },
+    stillTarget(x, z) {
+      if (!localMatch) return null
+      const bot = [...localMatch.players.values()].find((p) => p.team !== predicted.team && p.alive)
+      if (!bot) return null
+      bot.pos.x = x
+      bot.pos.z = z
+      bot.pos.y = 0
+      bot.vel = { x: 0, y: 0, z: 0 }
+      bot.invuln = 0
+      bot.isBot = false
+      snap = snapshot(localMatch, selfId)
+      return { name: bot.name, hp: bot.hp }
     },
     pump(steps) {
       if (!localMatch) return null

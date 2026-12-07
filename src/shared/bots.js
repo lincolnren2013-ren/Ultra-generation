@@ -111,7 +111,7 @@ export function thinkBot(match, bot, dt) {
     if (enemy.dist > prefer + 2.5) cmd.forward = 1
     else if (enemy.dist < Math.max(3.2, prefer - 4)) cmd.forward = bot.character === 'nyx' || bot.character === 'sable' ? -0.85 : 0.15
     else cmd.forward = 0.2
-    cmd.strafe = ai.strafe
+    cmd.strafe = ai.strafe * 0.4
     const aligned = Math.abs(wrap(cmd.yaw - targetYaw)) < 0.08 && Math.abs(cmd.pitch - targetPitch) < 0.1
     if (ai.react <= 0 && aligned && enemy.dist < weapon.range * 0.95) cmd.fire = true
     if (enemy.dist < melee.range * 0.9 && ai.meleeArm <= 0) {

@@ -123,16 +123,48 @@ function peg(bone, size, mat, offset, rot) {
   return mesh
 }
 
-function teamTone(team) {
-  return team === 1
-    ? { suit: '#e23d86', visor: '#ff7ec8' }
-    : { suit: '#1aa8c4', visor: '#7af6ff' }
+function skinLimb(rig, fromName, toName, thick, mat) {
+  const from = rig.getObjectByName(fromName)
+  const to = rig.getObjectByName(toName)
+  if (!from || !to) return null
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  from.getWorldPosition(a)
+  to.getWorldPosition(b)
+  const dir = b.clone().sub(a)
+  const len = dir.length()
+  if (len < 1) return null
+  dir.multiplyScalar(1 / len)
+  const mid = a.clone().lerp(b, 0.5)
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(thick, len * 0.82, thick), mat)
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  mesh.frustumCulled = false
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
+  parentToBone(mesh, from, mid, q)
+  return mesh
+}
+
+function teamTone(team, spec) {
+  const skin = new THREE.Color(team === 1 ? '#d08a72' : '#e7b594')
+  if (spec?.color) skin.lerp(new THREE.Color(spec.color), 0.16)
+  return {
+    skin,
+    suit: team === 1 ? '#e23d86' : '#1aa8c4',
+    visor: team === 1 ? '#ff7ec8' : '#7af6ff',
+  }
 }
 
 function paintSuit(mesh, spec, team) {
-  const color = new THREE.Color(teamTone(team).suit)
+  const tone = teamTone(team, spec)
   mesh.material = new THREE.MeshStandardMaterial({
-    color, roughness: 0.48, metalness: 0.22, envMapIntensity: 1.1,
+    color: tone.skin,
+    roughness: 0.72,
+    metalness: 0.02,
+    emissive: tone.skin.clone(),
+    emissiveIntensity: 0.18,
+    envMapIntensity: 0.45,
+    side: THREE.DoubleSide,
   })
   mesh.castShadow = true
   mesh.receiveShadow = true
@@ -258,7 +290,7 @@ function dress(rig, character, spec, team) {
     surface.visible = true
   }
   const kitVisor = attachKit(rig, character, team)
-  const tone = teamTone(team)
+  const tone = teamTone(team, spec)
   const head = rig.getObjectByName('mixamorigHead')
   const face = new THREE.MeshStandardMaterial({
     color: tone.visor,
@@ -269,12 +301,25 @@ function dress(rig, character, spec, team) {
   })
   peg(head, [14, 3.2, 1.2], face, new THREE.Vector3(0, 3, -10))
   const core = new THREE.MeshStandardMaterial({
-    color: tone.suit, roughness: 0.5, metalness: 0.18, envMapIntensity: 1,
+    color: tone.skin,
+    roughness: 0.72,
+    metalness: 0.02,
+    emissive: tone.skin.clone(),
+    emissiveIntensity: 0.18,
+    side: THREE.DoubleSide,
   })
   const spine = rig.getObjectByName('mixamorigSpine')
   const spine1 = rig.getObjectByName('mixamorigSpine1')
   peg(spine, [28, 22, 14], core, new THREE.Vector3(0, -6, -5))
   peg(spine1, [28, 18, 13], core, new THREE.Vector3(0, -2, -4))
+  skinLimb(rig, 'mixamorigHips', 'mixamorigSpine', 20, core)
+  skinLimb(rig, 'mixamorigNeck', 'mixamorigHead', 11, core)
+  for (const side of ['Left', 'Right']) {
+    skinLimb(rig, `mixamorig${side}Arm`, `mixamorig${side}ForeArm`, 10, core)
+    skinLimb(rig, `mixamorig${side}ForeArm`, `mixamorig${side}Hand`, 8, core)
+    skinLimb(rig, `mixamorig${side}UpLeg`, `mixamorig${side}Leg`, 13, core)
+    skinLimb(rig, `mixamorig${side}Leg`, `mixamorig${side}Foot`, 9, core)
+  }
   if (character === 'quill') {
     const accent = new THREE.MeshStandardMaterial({
       color: tone.visor, emissive: new THREE.Color(tone.visor), emissiveIntensity: 0.55,

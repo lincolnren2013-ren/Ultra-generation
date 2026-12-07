@@ -494,8 +494,9 @@ export function createView(canvas) {
         viewRoot.visible = false
       } else {
         camera.position.set(feet.x, feet.y + eye, feet.z)
+        camera.rotation.order = 'YXZ'
         camera.rotation.y = frame.look.yaw
-        camera.rotation.x = frame.look.pitch
+        camera.rotation.x = -frame.look.pitch
         camera.rotation.z = 0
         const spec = CHARS[me.character]
         setWeapon(me.character, (pred && pred.weaponId) || me.weapon, me.melee, meleeView > 0)

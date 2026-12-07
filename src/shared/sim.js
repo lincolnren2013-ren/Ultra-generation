@@ -79,13 +79,13 @@ export function difficulty(time) {
     k,
     word,
     clutch,
-    aim: word === 'Crushing' ? 0.05 : word === 'Even' ? 0.16 : 0.34,
-    think: word === 'Crushing' ? 0.12 : word === 'Even' ? 0.28 : 0.55,
-    aggro: word === 'Crushing' ? 0.92 : clutch ? 0.2 : word === 'Even' ? 0.45 : 0.18,
-    reaction: word === 'Crushing' ? 0.08 : word === 'Even' ? 0.28 : 0.55,
-    turn: word === 'Crushing' ? 4.1 : word === 'Even' ? 2.2 : 1.0,
-    speed: word === 'Crushing' ? 1.02 : word === 'Even' ? 0.9 : 0.78,
-    damage: word === 'Crushing' ? 0.9 : word === 'Even' ? 0.75 : 0.58,
+    aim: word === 'Crushing' ? 0.16 : word === 'Even' ? 0.3 : 0.48,
+    think: word === 'Crushing' ? 0.2 : word === 'Even' ? 0.4 : 0.7,
+    aggro: word === 'Crushing' ? 0.5 : clutch ? 0.12 : word === 'Even' ? 0.26 : 0.1,
+    reaction: word === 'Crushing' ? 0.24 : word === 'Even' ? 0.48 : 0.9,
+    turn: word === 'Crushing' ? 2.2 : word === 'Even' ? 1.25 : 0.7,
+    speed: word === 'Crushing' ? 0.9 : word === 'Even' ? 0.78 : 0.68,
+    damage: word === 'Crushing' ? 0.62 : word === 'Even' ? 0.48 : 0.34,
     abilities: !(word === 'Light' && cycleIndex === 0),
     forceAbilities: word === 'Crushing',
     stack: word === 'Crushing',
@@ -596,7 +596,7 @@ export function deriveStats(p, match) {
   const c = CHARS[p.character]
   const w = weaponOf(p)
   const diff = difficulty(match?.time || 0)
-  let speed = c.speed * 1.48
+  let speed = c.speed * 0.82
   let dmg = 1
   let spread = 1
   let dr = 0
@@ -935,10 +935,10 @@ function movePlayer(match, player, input, dt) {
   else player.jumpBuf = Math.max(0, player.jumpBuf - dt)
 
   const speedNow = Math.hypot(player.vel.x, player.vel.z)
-  if (slideEdge && player.onGround && speedNow > 5.4 && !pulledHard) {
+  if (slideEdge && player.onGround && speedNow > 3.6 && !pulledHard) {
     player.sliding = true
     player.slideLeft = 0.9
-    const boost = Math.min(13.2, speedNow + 2.5)
+    const boost = Math.min(8.4, speedNow + 1.6)
     player.vel.x = (player.vel.x / speedNow) * boost
     player.vel.z = (player.vel.z / speedNow) * boost
   }
