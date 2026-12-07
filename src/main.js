@@ -38,6 +38,9 @@ const look = { yaw: 0, pitch: 0 }
 let engaged = false
 let paused = false
 let playing = false
+let wantMatch = false
+let roomCode = null
+let resumes = 0
 let snap = null
 let selfId = null
 let predicted = null
@@ -134,14 +137,43 @@ function connect() {
     if (msg.t === 'state') onState(msg)
     else if (msg.t === 'lobby') onLobby(msg)
     else if (msg.t === 'error') {
+      if (wantMatch && roomCode && /room/i.test(msg.message || '')) {
+        roomCode = null
+        send({ t: 'create', quick: true, name: nameInput.value, character, mode })
+        return
+      }
       showError(msg.message)
-      if (!playing) restoreMenu()
+      if (!wantMatch) restoreMenu()
     } else if (msg.t === 'pong' && msg.at) ping = performance.now() - msg.at
   })
   ws.addEventListener('close', () => {
-    if (playing) hud.announce('Link lost')
-    else if (menu.hidden) restoreMenu()
+    if (wantMatch) {
+      if (playing) hud.announce('Link lost')
+      setTimeout(resumeMatch, 150)
+      return
+    }
+    if (menu.hidden) restoreMenu()
   })
+}
+
+function ticket() {
+  return roomCode
+    ? { t: 'join', code: roomCode, name: nameInput.value, character }
+    : { t: 'create', quick: true, name: nameInput.value, character, mode }
+}
+
+function resumeMatch() {
+  if (!wantMatch) return
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return
+  resumes += 1
+  if (resumes > 4 && !playing) {
+    wantMatch = false
+    showError('The match link did not open.')
+    restoreMenu()
+    return
+  }
+  outbox = ticket()
+  connect()
 }
 
 function restoreMenu() {
@@ -154,17 +186,24 @@ function restoreMenu() {
 }
 
 function send(msg) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg))
-  else {
-    outbox = msg
-    connect()
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify(msg))
+    return
   }
+  if (msg.t === 'input' || msg.t === 'ping' || msg.t === 'pause') {
+    if (wantMatch) resumeMatch()
+    return
+  }
+  outbox = msg
+  connect()
 }
 
 function deploy(quick) {
   showError('')
   localStorage.setItem('ug-name', nameInput.value.trim() || 'Runner')
   document.getElementById('deploy').disabled = true
+  wantMatch = !!quick
+  if (quick) resumes = 0
   send({
     t: 'create',
     quick,
@@ -332,8 +371,10 @@ function onState(msg) {
   if (previousId && previousId !== selfId) {
     predicted = null
     pending = []
-    engaged = false
+    if (!wantMatch) engaged = false
   }
+  resumes = 0
+  if (msg.code) roomCode = msg.code
   try {
     reconcile(msg)
   } catch (err) {
@@ -553,6 +594,8 @@ sensInput.addEventListener('input', () => {
 })
 
 function leaveMatch() {
+  wantMatch = false
+  roomCode = null
   send({ t: 'leave' })
   playing = false
   engaged = false

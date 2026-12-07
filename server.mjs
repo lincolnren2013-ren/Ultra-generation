@@ -291,12 +291,10 @@ function originAllowed(req) {
   return name === hostName(req.headers.host) || name === hostName(forwarded)
 }
 
-function refuseUpgrade(socket) {
-  if (socket.writable) socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
-  socket.destroy()
-}
-
 const httpServer = http.createServer()
+httpServer.timeout = 0
+httpServer.requestTimeout = 0
+httpServer.headersTimeout = 0
 const hosted = process.env.VERCEL === '1'
 const isEntry = !hosted && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
@@ -329,26 +327,31 @@ if (isEntry && DEV) {
 }
 
 const wss = new WebSocketServer({
-  noServer: true,
+  server: httpServer,
   perMessageDeflate: false,
   maxPayload: MAX_PAYLOAD,
-})
-httpServer.on('upgrade', (req, socket, head) => {
-  let pathname = '/'
-  try { pathname = new URL(req.url || '/', 'http://localhost').pathname } catch {
-    refuseUpgrade(socket)
-    return
-  }
-  const socketPath = !isEntry || !pathname || pathname === '/' || pathname.endsWith('/ws')
-  if (!socketPath || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS) {
-    refuseUpgrade(socket)
-    return
-  }
-  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
+  verifyClient: (info, cb) => {
+    const req = info.req
+    let pathname = '/'
+    try { pathname = new URL(req.url || '/', 'http://localhost').pathname } catch {
+      cb(false, 403, 'Forbidden')
+      return
+    }
+    const socketPath = !isEntry || !pathname || pathname === '/' || pathname.endsWith('/ws')
+    if (!socketPath || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS) cb(false, 403, 'Forbidden')
+    else cb(true)
+  },
 })
 
 wss.on('connection', (ws) => {
   ws.on('message', (data) => {
+    try { onSocketMessage(ws, data) } catch (err) { console.error(err) }
+  })
+  ws.on('close', () => detach(ws))
+  ws.on('error', () => detach(ws))
+})
+
+function onSocketMessage(ws, data) {
     if (!allowMessage(ws)) return
     let msg
     try { msg = JSON.parse(data.toString()) } catch { return }
@@ -421,10 +424,7 @@ wss.on('connection', (ws) => {
       return
     }
     if (msg.t === 'leave') detach(ws)
-  })
-  ws.on('close', () => detach(ws))
-  ws.on('error', () => detach(ws))
-})
+}
 
 let acc = 0
 let last = Date.now()
@@ -439,7 +439,7 @@ setInterval(() => {
       const humans = [...room.clients.keys()]
       const allPaused = humans.length > 0 && humans.every((id) => room.paused.has(id))
       if (allPaused) continue
-      stepMatch(room.match, DT)
+      try { stepMatch(room.match, DT) } catch (err) { console.error(err) }
     }
     acc -= DT
     steps++
@@ -450,7 +450,7 @@ setInterval(() => {
   for (const room of rooms.values()) {
     if (room.clients.size === 0) continue
     if (room.match.phase === 'lobby') continue
-    broadcastState(room)
+    try { broadcastState(room) } catch (err) { console.error(err) }
   }
 }, 50)
 

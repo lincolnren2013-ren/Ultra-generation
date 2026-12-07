@@ -7,8 +7,6 @@ import { buildWeapon } from './guns.js'
 
 const FILES = {
   run: '/motions/running.fbx',
-  turn: '/motions/running-to-turn.fbx',
-  strafe: '/motions/strafe.fbx',
   getup: '/motions/standing-up.fbx',
 }
 
@@ -101,12 +99,6 @@ function holdPose(source, duration) {
 }
 
 clips.idle = holdPose(clips.getup, 1.35)
-clips.turn = clips.run.clone()
-clips.strafe = clips.run.clone()
-void Promise.all([
-  readMotion(FILES.turn).then((group) => { clips.turn = lockClip(group.animations[0]) }),
-  readMotion(FILES.strafe).then((group) => { clips.strafe = lockClip(group.animations[0]) }),
-]).catch(() => {})
 
 function parentToBone(mesh, bone, worldPos, worldQuat) {
   bone.updateWorldMatrix(true, false)
@@ -370,34 +362,25 @@ function makeAnim(rig) {
     fade(name, dur) {
       if (this.current === name) return
       const next = actions[name]
-      next.reset()
+      if (!next) return
       next.enabled = true
+      next.paused = false
       next.setEffectiveWeight(1)
+      if (!next.isRunning()) {
+        next.reset()
+        next.play()
+      }
       next.fadeIn(dur)
-      next.play()
-      if (this.current) actions[this.current].fadeOut(dur)
+      if (this.current && actions[this.current]) actions[this.current].fadeOut(dur)
       this.current = name
+      this.hold = 0.28
     },
     pick(pose, dt) {
       const speed = Math.hypot(pose.vx || 0, pose.vz || 0)
-      if (!this.aimed) {
-        this.aimed = true
-        this.lastYaw = pose.yaw || 0
-        return speed < 0.45 ? 'idle' : 'run'
-      }
-      let dy = (pose.yaw || 0) - this.lastYaw
-      while (dy > Math.PI) dy -= Math.PI * 2
-      while (dy < -Math.PI) dy += Math.PI * 2
-      const yawRate = dy / Math.max(dt, 0.001)
-      this.lastYaw = pose.yaw || 0
-      if (speed < 0.45) return 'idle'
-      const fx = -Math.sin(pose.yaw || 0)
-      const fz = -Math.cos(pose.yaw || 0)
-      const forward = (pose.vx || 0) * fx + (pose.vz || 0) * fz
-      const lateral = (pose.vx || 0) * fz - (pose.vz || 0) * fx
-      if (Math.abs(yawRate) > 2.1 && speed > 1.1) return 'turn'
-      if (Math.abs(lateral) > Math.abs(forward) * 1.05 && speed > 0.75) return 'strafe'
-      return 'run'
+      this.hold = Math.max(0, (this.hold || 0) - dt)
+      const want = speed > 0.85 ? 'run' : speed < 0.3 ? 'idle' : (this.current === 'run' || this.current === 'idle' ? this.current : 'idle')
+      if (want !== this.current && this.hold > 0 && (this.current === 'idle' || this.current === 'run')) return this.current
+      return want
     },
     lock() {
       this.hips.position.x = this.restX
@@ -429,17 +412,8 @@ function makeAnim(rig) {
     },
     locomote(pose, dt, now) {
       const next = this.pick(pose, dt)
-      if (next === 'strafe') actions.strafe.timeScale = ((pose.vx || 0) * Math.cos(pose.yaw || 0) >= 0) ? 1 : -1
-      if (next === 'turn') {
-        actions.turn.timeScale = 1.15
-        if (this.current === 'turn' && actions.turn.time >= clips.turn.duration - 0.06) {
-          actions.turn.reset()
-          actions.turn.timeScale = 1.15
-          actions.turn.play()
-        }
-      }
       if (next === 'run') actions.run.timeScale = 1.05
-      this.fade(next, 0.16)
+      this.fade(next, 0.18)
       this.mixer.update(dt)
       this.lock()
       if (this.current === 'idle') this.breathe(now)
@@ -492,8 +466,8 @@ function makeAnim(rig) {
 }
 
 const FIT = {
-  quill: [0.0088, 0.0114, 0.0088],
-  holt: [0.0122, 0.0106, 0.0122],
+  quill: 0.0096,
+  holt: 0.0112,
 }
 
 export function createRig(character, team) {
@@ -529,8 +503,7 @@ export function createRig(character, team) {
   gunMount.add(gun.group)
 
   const holder = new THREE.Group()
-  const fit = FIT[character] || [0.01, 0.01, 0.01]
-  holder.scale.set(fit[0], fit[1], fit[2])
+  holder.scale.setScalar(FIT[character] || 0.01)
   holder.add(rig)
   const anim = makeAnim(rig)
   const crown = character === 'quill' ? 2.28 : character === 'nyx' ? 2.16 : character === 'holt' ? 2.08 : 1.98
