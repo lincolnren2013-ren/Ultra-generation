@@ -415,8 +415,6 @@ function takeSpawn(match, team) {
     spot = team === 0
       ? { ...base, z: i % 2 ? 5.1 : -5.1 }
       : { x: team === 1 ? 9.1 : -9.1, y: 0, z: i % 2 ? 6.4 : -6.4, yaw: base.yaw }
-  } else if (word === 'Light' && team === 0) {
-    spot = { ...base, z: 0 }
   }
   if (spot !== base && overlapsMap(spot.x, 0.05, spot.z)) return base
   return spot

@@ -292,9 +292,6 @@ function originAllowed(req) {
 }
 
 const httpServer = http.createServer()
-httpServer.timeout = 0
-httpServer.requestTimeout = 0
-httpServer.headersTimeout = 0
 const hosted = process.env.VERCEL === '1'
 const isEntry = !hosted && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
@@ -326,21 +323,28 @@ if (isEntry && DEV) {
   })
 }
 
+function refuseUpgrade(socket) {
+  if (socket.writable) socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+  socket.destroy()
+}
+
 const wss = new WebSocketServer({
-  server: httpServer,
+  noServer: true,
   perMessageDeflate: false,
   maxPayload: MAX_PAYLOAD,
-  verifyClient: (info, cb) => {
-    const req = info.req
-    let pathname = '/'
-    try { pathname = new URL(req.url || '/', 'http://localhost').pathname } catch {
-      cb(false, 403, 'Forbidden')
-      return
-    }
-    const socketPath = !isEntry || !pathname || pathname === '/' || pathname.endsWith('/ws')
-    if (!socketPath || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS) cb(false, 403, 'Forbidden')
-    else cb(true)
-  },
+})
+httpServer.on('upgrade', (req, socket, head) => {
+  let pathname = '/'
+  try { pathname = new URL(req.url || '/', 'http://localhost').pathname } catch {
+    refuseUpgrade(socket)
+    return
+  }
+  const socketPath = !isEntry || !pathname || pathname === '/' || pathname.endsWith('/ws')
+  if (!socketPath || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS) {
+    refuseUpgrade(socket)
+    return
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req))
 })
 
 wss.on('connection', (ws) => {

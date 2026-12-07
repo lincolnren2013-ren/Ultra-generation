@@ -41,6 +41,7 @@ let playing = false
 let wantMatch = false
 let roomCode = null
 let resumes = 0
+let seekMatchAt = 0
 let snap = null
 let selfId = null
 let predicted = null
@@ -126,8 +127,9 @@ function connect() {
   ws = new WebSocket(`${proto}://${location.host}/api/ws`)
   ws.addEventListener('open', () => {
     audio.unlock()
-    if (outbox) {
-      ws.send(JSON.stringify(outbox))
+    const msg = outbox || (wantMatch && !playing ? ticket() : null)
+    if (msg) {
+      ws.send(JSON.stringify(msg))
       outbox = null
     }
   })
@@ -164,16 +166,14 @@ function ticket() {
 
 function resumeMatch() {
   if (!wantMatch) return
-  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return
-  resumes += 1
-  if (resumes > 4 && !playing) {
-    wantMatch = false
-    showError('The match link did not open.')
-    restoreMenu()
+  if (ws && ws.readyState === 1) {
+    if (!playing) ws.send(JSON.stringify(ticket()))
     return
   }
+  if (ws && ws.readyState === 0) return
+  resumes += 1
   outbox = ticket()
-  connect()
+  setTimeout(connect, Math.min(1000, 150 * resumes))
 }
 
 function restoreMenu() {
@@ -203,7 +203,10 @@ function deploy(quick) {
   localStorage.setItem('ug-name', nameInput.value.trim() || 'Runner')
   document.getElementById('deploy').disabled = true
   wantMatch = !!quick
-  if (quick) resumes = 0
+  if (quick) {
+    resumes = 0
+    seekMatchAt = performance.now()
+  }
   send({
     t: 'create',
     quick,
@@ -688,6 +691,7 @@ function frame(now) {
   if (now > pingAt && ws && ws.readyState === 1) {
     pingAt = now + 1000
     send({ t: 'ping', at: now })
+    if (wantMatch && !playing && performance.now() - seekMatchAt > 1500) send(ticket())
   }
   requestAnimationFrame(frame)
 }

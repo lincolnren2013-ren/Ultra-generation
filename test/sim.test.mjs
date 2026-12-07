@@ -401,6 +401,30 @@ test('inherited object keys are not modes or characters', () => {
   }
 })
 
+test('teammates do not spawn on top of each other', () => {
+  const match = createMatch('koth')
+  const spawned = []
+  for (const team of [0, 1]) {
+    for (let n = 0; n < 2; n++) {
+      spawned.push(spawnFighter(match, {
+        id: `p${team}${n}`,
+        name: `P${team}${n}`,
+        team,
+        character: CHAR_ORDER[team * 2 + n],
+      }))
+    }
+  }
+  for (let i = 0; i < spawned.length; i++) {
+    for (let j = i + 1; j < spawned.length; j++) {
+      const gap = Math.hypot(spawned[i].pos.x - spawned[j].pos.x, spawned[i].pos.z - spawned[j].pos.z)
+      assert.ok(gap > 1, `fighters ${i} and ${j} are ${gap.toFixed(2)} apart`)
+    }
+  }
+  for (const fighter of spawned) {
+    assert.equal(overlapsMap(fighter.pos.x, 0.9, fighter.pos.z), false)
+  }
+})
+
 test('look direction matches yaw zero as north', () => {
   const d = lookDir(0, 0)
   assert.ok(Math.abs(d.x) < 1e-6)

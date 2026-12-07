@@ -108,12 +108,6 @@ function parentToBone(mesh, bone, worldPos, worldQuat) {
   bone.add(mesh)
 }
 
-function metal(color, roughness = 0.34) {
-  return new THREE.MeshStandardMaterial({
-    color, metalness: 0.74, roughness, envMapIntensity: 1.25,
-  })
-}
-
 function peg(bone, size, mat, offset, rot) {
   if (!bone) return null
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat)
@@ -224,7 +218,6 @@ function attachKit(rig, character, team) {
     }
   }
   rig.updateWorldMatrix(true, true)
-  const hips = rig.getObjectByName('mixamorigHips')
   const headBone = rig.getObjectByName('mixamorigHead')
   const headPos = new THREE.Vector3()
   headBone.getWorldPosition(headPos)
@@ -234,29 +227,22 @@ function attachKit(rig, character, team) {
   }
   const fit = (headPos.y + 16) / maxY
   let visor = null
-  const mount = (piece, bone, pred, head) => {
-    const geo = pieceMesh(piece, fit, pred)
-    if (!geo || !bone) return
-    bone.updateWorldMatrix(true, false)
-    geo.applyMatrix4(new THREE.Matrix4().copy(bone.matrixWorld).invert())
-    let mat = piece.mat
-    const name = (mat.name || '').toLowerCase()
-    if (head && (piece.visor || name.includes('dark') || name.includes('visor'))) {
-      mat = mat.clone()
-      mat.color = new THREE.Color(tone.visor)
-      mat.emissive = new THREE.Color(tone.visor)
-      mat.emissiveIntensity = piece.visor ? 2.4 : 1.35
-      mat.roughness = 0.16
-    }
+  for (const piece of pieces) {
+    if (!piece.visor) continue
+    const geo = pieceMesh(piece, fit, () => true)
+    if (!geo || !headBone) continue
+    headBone.updateWorldMatrix(true, false)
+    geo.applyMatrix4(new THREE.Matrix4().copy(headBone.matrixWorld).invert())
+    const mat = piece.mat.clone()
+    mat.color = new THREE.Color(tone.visor)
+    mat.emissive = new THREE.Color(tone.visor)
+    mat.emissiveIntensity = 2.4
+    mat.roughness = 0.16
     const mesh = new THREE.Mesh(geo, mat)
     mesh.castShadow = true
     mesh.receiveShadow = true
-    bone.add(mesh)
-    if (piece.visor || (head && name.includes('visor'))) visor = mat
-  }
-  for (const piece of pieces) {
-    mount(piece, hips, (p) => p.y > headPos.y - 8 && Math.abs(p.x) < 28 && Math.abs(p.z) < 28, true)
-    mount(piece, hips, (p) => p.y < headPos.y - 18 && p.y > headPos.y - 62 && Math.abs(p.x) < 24 && Math.abs(p.z) < 20, false)
+    headBone.add(mesh)
+    visor = mat
   }
   return visor
 }
@@ -272,7 +258,7 @@ function dress(rig, character, spec, team) {
   }
   const kitVisor = attachKit(rig, character, team)
   const tone = teamTone(team)
-  const headBone = rig.getObjectByName('mixamorigHead')
+  const head = rig.getObjectByName('mixamorigHead')
   const face = new THREE.MeshStandardMaterial({
     color: tone.visor,
     emissive: new THREE.Color(tone.visor),
@@ -280,41 +266,16 @@ function dress(rig, character, spec, team) {
     metalness: 0.12,
     roughness: 0.16,
   })
-  peg(headBone, [18, 6, 1.4], face, new THREE.Vector3(0, 2, -10))
-  if (kitVisor) return face
-
-  const tone2 = tone
-  const plate = metal(new THREE.Color(tone2.suit).lerp(new THREE.Color('#d7dde4'), 0.28), 0.32)
-  const dark = metal('#232830', 0.48)
-  const accent = new THREE.MeshStandardMaterial({
-    color: tone.visor, emissive: new THREE.Color(tone.visor), emissiveIntensity: 0.55,
-    metalness: 0.4, roughness: 0.34, envMapIntensity: 1.15,
-  })
-  const visorMat = new THREE.MeshStandardMaterial({
-    color: '#10161c', emissive: new THREE.Color(tone.visor), emissiveIntensity: 1.2,
-    metalness: 0.2, roughness: 0.18, envMapIntensity: 1.2,
-  })
-  const head = rig.getObjectByName('mixamorigHead')
-  const spine = rig.getObjectByName('mixamorigSpine2') || rig.getObjectByName('mixamorigSpine1')
-  const lShoulder = rig.getObjectByName('mixamorigLeftShoulder')
-  const rShoulder = rig.getObjectByName('mixamorigRightShoulder')
-  peg(head, [17, 15, 18], dark, new THREE.Vector3(0, 5, -1))
-  peg(head, [14, 4, 3], visorMat, new THREE.Vector3(0, 3, -9))
-  peg(spine, [30, 26, 12], plate, new THREE.Vector3(0, -2, -5))
-  peg(spine, [20, 16, 10], dark, new THREE.Vector3(0, -16, -2))
-  peg(lShoulder, [14, 8, 14], plate, new THREE.Vector3(0, 2, 0))
-  peg(rig.getObjectByName('mixamorigRightShoulder'), [14, 8, 14], plate, new THREE.Vector3(0, 2, 0))
+  peg(head, [14, 3.2, 1.2], face, new THREE.Vector3(0, 3, -10))
   if (character === 'quill') {
+    const accent = new THREE.MeshStandardMaterial({
+      color: tone.visor, emissive: new THREE.Color(tone.visor), emissiveIntensity: 0.55,
+      metalness: 0.4, roughness: 0.34, envMapIntensity: 1.15,
+    })
     peg(head, [2.2, 30, 8], accent, new THREE.Vector3(6, 14, 0), [0.1, 0, -0.15])
     peg(head, [2.2, 30, 8], accent, new THREE.Vector3(-6, 14, 0), [0.1, 0, 0.15])
-    peg(spine, [2.2, 34, 6], plate, new THREE.Vector3(6, 0, 8), [0.4, 0, 0])
-    peg(spine, [2.2, 34, 6], plate, new THREE.Vector3(-6, 0, 8), [0.4, 0, 0])
-  } else {
-    peg(spine, [32, 26, 8], plate, new THREE.Vector3(0, -2, -6))
-    peg(rig.getObjectByName('mixamorigLeftUpLeg'), [12, 18, 10], dark, new THREE.Vector3(0, -12, -2))
-    peg(rig.getObjectByName('mixamorigRightUpLeg'), [12, 18, 10], dark, new THREE.Vector3(0, -12, -2))
   }
-  return visorMat
+  return kitVisor || face
 }
 
 function alignMuzzle(muzzleAxis, direction) {
@@ -345,7 +306,6 @@ function makeAnim(rig) {
   }
   actions.getup.timeScale = 1.7
   const hips = rig.getObjectByName('mixamorigHips')
-  const spine = rig.getObjectByName('mixamorigSpine')
   return {
     mixer,
     actions,
@@ -358,7 +318,6 @@ function makeAnim(rig) {
     restX: hips.position.x,
     restZ: hips.position.z,
     hips,
-    spine,
     fade(name, dur) {
       if (this.current === name) return
       const next = actions[name]
@@ -386,17 +345,6 @@ function makeAnim(rig) {
       this.hips.position.x = this.restX
       this.hips.position.z = this.restZ
     },
-    breathe(now) {
-      if (!this.spine) return
-      this.spine.rotation.x += Math.sin(now * 0.0022) * 0.035
-    },
-    presentArms() {
-      const arm = rig.getObjectByName('mixamorigRightArm')
-      const fore = rig.getObjectByName('mixamorigRightForeArm')
-      // Local ready hold: muzzle forward and level, not up in the air.
-      if (arm) arm.rotation.set(0, 0, 1.2)
-      if (fore) fore.rotation.set(0, 0, -0.08)
-    },
     beginRise() {
       const up = actions.getup
       up.paused = false
@@ -416,8 +364,6 @@ function makeAnim(rig) {
       this.fade(next, 0.18)
       this.mixer.update(dt)
       this.lock()
-      if (this.current === 'idle') this.breathe(now)
-      this.presentArms()
     },
     update(pose, dt, now) {
       if (pose.menu) {
@@ -427,8 +373,6 @@ function makeAnim(rig) {
         this.fade('idle', 0.2)
         this.mixer.update(dt)
         this.lock()
-        this.breathe(now)
-        this.presentArms()
         return
       }
       if (!pose.alive) {
