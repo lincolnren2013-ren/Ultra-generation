@@ -14,44 +14,25 @@
   <canvas id="view"></canvas>
   <div id="menu">
     <section class="menu-left">
-      <p class="eyebrow">Match protocol</p>
+      <p class="eyebrow">Arena</p>
       <h1><span>Ultra</span><span>Generation</span></h1>
-      <p class="lede">Four kits, a weapon rack, and more than one way to win the yard. Tags and Hunt are live. Secret guns stay or break on a clock.</p>
       <label class="field">Callsign
         <input id="name" maxlength="16" autocomplete="off" spellcheck="false" value="Runner" />
       </label>
       <div class="mode-label">Mode</div>
       <div class="modes" id="modes"></div>
-      <div class="mode-label">Tasks</div>
-      <ul class="secrets" id="menu-tasks">
-        <li><b>First blood</b> +2 score</li>
-        <li><b>Hill</b> hold 10s, 40 shield</li>
-        <li><b>Deny</b> 2 tags, clear cooldowns</li>
-        <li><b>Duel</b> kill who hit you, 35 shield</li>
-        <li><b>Pixels</b> pick up 3, +1 score</li>
-        <li><b>Flick</b> melee kill, 8 seconds</li>
-      </ul>
-      <div class="mode-label">Secret goals</div>
-      <ul class="secrets" id="secrets">
-        <li><b>Glassbow</b> 8 headshots, one life, stays</li>
-        <li><b>Whisper</b> 4 kills, 0 deaths, stays</li>
-        <li><b>Riot</b> melee 3, one life, stays</li>
-        <li><b>Sunspike</b> 5 kills, no death, 18s</li>
-        <li><b>Halo</b> hold an objective 20s, 14s</li>
-        <li><b>Courier</b> 3 pixels, one life, shield</li>
-        <li><b>Blackout</b> kill while Crushing, super</li>
-        <li><b>Relay</b> kill within 3s of an ability</li>
-      </ul>
       <div class="actions">
         <button id="deploy" class="go" type="button">Deploy</button>
-        <button id="host" class="ghost" type="button">Private room</button>
       </div>
-      <form id="join" class="join">
-        <input id="code" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" />
-        <button type="submit">Join</button>
-      </form>
       <p id="menu-error" class="err"></p>
-      <p class="fine">WASD move · mouse aim · Shift slide · Space jump · LMB fire · RMB aim · F ability · C gadget · Q super · V melee · R reload · Tab board · M mute</p>
+      <div class="side-entry">
+        <button id="host" class="ghost" type="button">Private room</button>
+        <form id="join" class="join">
+          <input id="code" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" />
+          <button type="submit">Join</button>
+        </form>
+      </div>
+      <p class="fine">WASD move · mouse aim · click Deploy</p>
     </section>
     <div class="menu-gap"></div>
     <section class="roster" id="roster"></section>

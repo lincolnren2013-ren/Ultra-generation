@@ -1,5 +1,6 @@
 import { BOXES, CHAR_ORDER, CHARS, MELEES, MODES, WEAPONS } from './shared/defs.js'
-import { createMatch, predictStep, spawnFighter } from './shared/sim.js'
+import { createMatch, predictStep, pushInput, snapshot, spawnFighter, startCountdown, stepMatch } from './shared/sim.js'
+import { thinkBot } from './shared/bots.js'
 import { createView } from './render.js'
 import { createAudio } from './audio.js'
 import { bindHud } from './hud.js'
@@ -42,6 +43,8 @@ let wantMatch = false
 let roomCode = null
 let resumes = 0
 let seekMatchAt = 0
+let localMatch = null
+const BOT_NAMES = ['Moth', 'Pike', 'Quarry', 'Flick', 'Harrow', 'Lattice']
 let snap = null
 let selfId = null
 let predicted = null
@@ -101,12 +104,7 @@ function buildRoster() {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = `card ${id === character ? 'on' : ''}`
-    const speed = Math.min(100, Math.round((spec.speed / 9) * 100))
-    const hp = Math.min(100, Math.round((spec.hp / 165) * 100))
-    btn.innerHTML = `<span class="role">${spec.role}</span><strong>${spec.name}</strong>
-      <p>${spec.blurb}</p>
-      <p class="kit"><b>${spec.ability}</b> · ${weapon.name} · ${spec.gadget}</p>
-      <div class="bars"><i title="Pace"><span style="width:${speed}%"></span></i><i title="Fortitude"><span style="width:${hp}%"></span></i></div>`
+    btn.innerHTML = `<span class="role">${spec.role}</span><strong>${spec.name}</strong>${id === character ? `<p class="kit"><b>${spec.ability}</b> · ${weapon.name}</p>` : ''}`
     btn.addEventListener('click', () => {
       character = id
       localStorage.setItem('ug-char', id)
@@ -149,6 +147,7 @@ function connect() {
     } else if (msg.t === 'pong' && msg.at) ping = performance.now() - msg.at
   })
   ws.addEventListener('close', () => {
+    if (localMatch) return
     if (wantMatch) {
       if (playing) hud.announce('Link lost')
       setTimeout(resumeMatch, 150)
@@ -165,7 +164,7 @@ function ticket() {
 }
 
 function resumeMatch() {
-  if (!wantMatch) return
+  if (localMatch || !wantMatch) return
   if (ws && ws.readyState === 1) {
     if (!playing) ws.send(JSON.stringify(ticket()))
     return
@@ -177,6 +176,7 @@ function resumeMatch() {
 }
 
 function restoreMenu() {
+  if (localMatch || wantMatch) return
   engaged = false
   menu.hidden = false
   hudEl.hidden = true
@@ -198,18 +198,59 @@ function send(msg) {
   connect()
 }
 
+function armQuickMatch() {
+  const match = createMatch(mode)
+  match.think = thinkBot
+  const me = spawnFighter(match, {
+    id: 'you',
+    name: nameInput.value.trim() || 'Runner',
+    team: 0,
+    character,
+    isBot: false,
+  })
+  let n = 0
+  for (const team of [0, 1]) {
+    while ([...match.players.values()].filter((p) => p.team === team).length < 2) {
+      const taken = new Set([...match.players.values()].map((p) => p.character))
+      const pick = CHAR_ORDER.find((id) => !taken.has(id)) || 'gaff'
+      spawnFighter(match, {
+        id: `b${n}`,
+        name: BOT_NAMES[n % BOT_NAMES.length],
+        team,
+        character: pick,
+        isBot: true,
+      })
+      n += 1
+    }
+  }
+  startCountdown(match, 3.2)
+  const spawned = match.players.get(me.id)
+  localMatch = match
+  selfId = spawned.id
+  predicted = spawned
+  look.yaw = spawned.yaw
+  look.pitch = spawned.pitch
+  snap = snapshot(match, selfId)
+  playing = true
+  introUntil = performance.now() + 6500
+  resumes = 0
+}
+
 function deploy(quick) {
   showError('')
   localStorage.setItem('ug-name', nameInput.value.trim() || 'Runner')
   document.getElementById('deploy').disabled = true
-  wantMatch = !!quick
   if (quick) {
-    resumes = 0
+    wantMatch = true
     seekMatchAt = performance.now()
+    armQuickMatch()
+    return
   }
+  wantMatch = false
+  localMatch = null
   send({
     t: 'create',
-    quick,
+    quick: false,
     name: nameInput.value,
     character,
     mode,
@@ -368,6 +409,7 @@ function reconcile(msg) {
 }
 
 function onState(msg) {
+  if (localMatch) return
   if (msg.t !== 'state' && !msg.players) return
   const previousId = selfId
   selfId = msg.selfId
@@ -502,6 +544,27 @@ function sampleInput() {
 function simTick() {
   if (!playing || !snap || !predicted || !engaged || paused) return
   if (snap.phase === 'end' || snap.phase === 'lobby') return
+  if (localMatch) {
+    const me = localMatch.players.get(selfId)
+    if (!me) return
+    const input = sampleInput()
+    input.seq = ++seq
+    pushInput(me, input)
+    stepMatch(localMatch, 1 / 60)
+    const shot = snapshot(localMatch, selfId)
+    if (shot.events && shot.events.length) visualEvents.push(...shot.events)
+    snap = shot
+    predicted = localMatch.players.get(selfId)
+    if (predicted && predicted.justShot) {
+      const spec = CHARS[predicted.character]
+      view.localFire(predicted.justShot, spec.color)
+      const weapon = WEAPONS[predicted.weaponId] || WEAPONS[spec.weapon]
+      audio.shot(weapon.audio || weapon.id)
+      look.pitch += weapon.recoil * (input.aim ? 0.035 : 0.055)
+      look.yaw += (Math.random() * 2 - 1) * weapon.recoilYaw * 0.35
+    }
+    return
+  }
   const input = sampleInput()
   input.seq = ++seq
   pending.push(input)
@@ -583,6 +646,13 @@ document.getElementById('resume').addEventListener('click', () => {
 document.getElementById('quit').addEventListener('click', leaveMatch)
 document.getElementById('end-leave').addEventListener('click', leaveMatch)
 document.getElementById('rematch').addEventListener('click', () => {
+  if (localMatch) {
+    pauseEl.hidden = true
+    engaged = true
+    gate.hidden = true
+    armQuickMatch()
+    return
+  }
   send({ t: 'rematch' })
   pauseEl.hidden = true
   engaged = false
@@ -597,6 +667,7 @@ sensInput.addEventListener('input', () => {
 })
 
 function leaveMatch() {
+  localMatch = null
   wantMatch = false
   roomCode = null
   send({ t: 'leave' })
@@ -716,6 +787,31 @@ if (debug) {
         me: currentMe(),
         ping,
       }
+    },
+    stand(x, z, yaw) {
+      if (!localMatch || !predicted) return
+      predicted.pos.x = x
+      predicted.pos.z = z
+      predicted.vel.x = 0
+      predicted.vel.y = 0
+      predicted.vel.z = 0
+      if (typeof yaw === 'number') look.yaw = yaw
+      snap = snapshot(localMatch, selfId)
+    },
+    pump(steps) {
+      if (!localMatch) return null
+      const n = Math.max(0, Math.min(600, steps | 0))
+      for (let i = 0; i < n; i++) {
+        const me = localMatch.players.get(selfId)
+        if (!me) break
+        const input = sampleInput()
+        input.seq = ++seq
+        pushInput(me, input)
+        stepMatch(localMatch, 1 / 60)
+      }
+      snap = snapshot(localMatch, selfId)
+      predicted = localMatch.players.get(selfId)
+      return snap.phase
     },
   }
 }

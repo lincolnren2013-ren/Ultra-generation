@@ -113,6 +113,7 @@ function peg(bone, size, mat, offset, rot) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat)
   mesh.castShadow = true
   mesh.receiveShadow = true
+  mesh.frustumCulled = false
   const world = new THREE.Vector3()
   bone.getWorldPosition(world)
   world.add(offset)
@@ -267,6 +268,13 @@ function dress(rig, character, spec, team) {
     roughness: 0.16,
   })
   peg(head, [14, 3.2, 1.2], face, new THREE.Vector3(0, 3, -10))
+  const core = new THREE.MeshStandardMaterial({
+    color: tone.suit, roughness: 0.5, metalness: 0.18, envMapIntensity: 1,
+  })
+  const spine = rig.getObjectByName('mixamorigSpine')
+  const spine1 = rig.getObjectByName('mixamorigSpine1')
+  peg(spine, [28, 22, 14], core, new THREE.Vector3(0, -6, -5))
+  peg(spine1, [28, 18, 13], core, new THREE.Vector3(0, -2, -4))
   if (character === 'quill') {
     const accent = new THREE.MeshStandardMaterial({
       color: tone.visor, emissive: new THREE.Color(tone.visor), emissiveIntensity: 0.55,
