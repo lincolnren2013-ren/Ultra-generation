@@ -1,6 +1,6 @@
 import {
   ARMORY, BOXES, CHARS, CROUCH_EYE, CROUCH_H, DT, EYE, GRAVITY, GUN_LADDER, HEIGHT, JUMP_V,
-  LINKS, MELEES, MODES, PIXEL_KINDS, PIXEL_PADS, PIXELS, POINTS, RADIUS, SPAWNS,
+  LINKS, MAP_SCALE, MELEES, MODES, PIXEL_KINDS, PIXEL_PADS, PIXELS, POINTS, RADIUS, SPAWNS,
   STEP, WAYPOINTS, WEAPONS, blankInput,
 } from './defs.js'
 
@@ -79,13 +79,13 @@ export function difficulty(time) {
     k,
     word,
     clutch,
-    aim: word === 'Crushing' ? 0.05 : word === 'Even' ? 0.16 : 0.34,
-    think: word === 'Crushing' ? 0.12 : word === 'Even' ? 0.28 : 0.55,
-    aggro: word === 'Crushing' ? 0.92 : clutch ? 0.2 : word === 'Even' ? 0.45 : 0.18,
-    reaction: word === 'Crushing' ? 0.08 : word === 'Even' ? 0.28 : 0.55,
-    turn: word === 'Crushing' ? 4.1 : word === 'Even' ? 2.2 : 1.0,
-    speed: word === 'Crushing' ? 1.02 : word === 'Even' ? 0.9 : 0.78,
-    damage: word === 'Crushing' ? 0.9 : word === 'Even' ? 0.75 : 0.58,
+    aim: word === 'Crushing' ? 0.12 : word === 'Even' ? 0.24 : 0.36,
+    think: word === 'Crushing' ? 0.32 : word === 'Even' ? 0.45 : 0.7,
+    aggro: word === 'Crushing' ? 0.62 : clutch ? 0.16 : word === 'Even' ? 0.34 : 0.22,
+    reaction: word === 'Crushing' ? 0.42 : word === 'Even' ? 0.55 : 0.85,
+    turn: word === 'Crushing' ? 1.45 : word === 'Even' ? 1.1 : 0.72,
+    speed: word === 'Crushing' ? 0.88 : word === 'Even' ? 0.78 : 0.68,
+    damage: word === 'Crushing' ? 0.8 : word === 'Even' ? 0.58 : 0.5,
     abilities: !(word === 'Light' && cycleIndex === 0),
     forceAbilities: word === 'Crushing',
     stack: word === 'Crushing',
@@ -125,7 +125,7 @@ function len3(x, y, z) {
 }
 
 export function createMatch(modeId = 'koth') {
-  const mode = MODES[modeId] ? modeId : 'koth'
+  const mode = Object.hasOwn(MODES, modeId) ? modeId : 'koth'
   const spec = MODES[mode]
   const points = {}
   for (const id of spec.points) {
@@ -165,7 +165,7 @@ export function createMatch(modeId = 'koth') {
 }
 
 export function spawnFighter(match, opts) {
-  const character = CHARS[opts.character] ? opts.character : 'vesper'
+  const character = Object.hasOwn(CHARS, opts.character) ? opts.character : 'vesper'
   const team = opts.team === 1 ? 1 : 0
   const spot = takeSpawn(match, team)
   const w = WEAPONS[CHARS[character].weapon]
@@ -415,8 +415,6 @@ function takeSpawn(match, team) {
     spot = team === 0
       ? { ...base, z: i % 2 ? 5.1 : -5.1 }
       : { x: team === 1 ? 9.1 : -9.1, y: 0, z: i % 2 ? 6.4 : -6.4, yaw: base.yaw }
-  } else if (word === 'Light' && team === 0) {
-    spot = { ...base, z: 0 }
   }
   if (spot !== base && overlapsMap(spot.x, 0.05, spot.z)) return base
   return spot
@@ -598,7 +596,7 @@ export function deriveStats(p, match) {
   const c = CHARS[p.character]
   const w = weaponOf(p)
   const diff = difficulty(match?.time || 0)
-  let speed = c.speed * 1.48
+  let speed = c.speed * 0.82
   let dmg = 1
   let spread = 1
   let dr = 0
@@ -937,10 +935,10 @@ function movePlayer(match, player, input, dt) {
   else player.jumpBuf = Math.max(0, player.jumpBuf - dt)
 
   const speedNow = Math.hypot(player.vel.x, player.vel.z)
-  if (slideEdge && player.onGround && speedNow > 5.4 && !pulledHard) {
+  if (slideEdge && player.onGround && speedNow > 3.6 && !pulledHard) {
     player.sliding = true
     player.slideLeft = 0.9
-    const boost = Math.min(13.2, speedNow + 2.5)
+    const boost = Math.min(8.4, speedNow + 1.6)
     player.vel.x = (player.vel.x / speedNow) * boost
     player.vel.z = (player.vel.z / speedNow) * boost
   }
@@ -1888,7 +1886,8 @@ function stepRelic(match, dt) {
 function stepDrift(match, dt) {
   const spec = MODES.drift
   const ang = (match.time || 0) * 0.28
-  const pt = { x: Math.cos(ang) * 7.4, z: Math.sin(ang) * 7.4, y: 0, r: 3.25, yTol: 2.4 }
+  const orbit = 7.4 * MAP_SCALE
+  const pt = { x: Math.cos(ang) * orbit, z: Math.sin(ang) * orbit, y: 0, r: 3.25, yTol: 2.4 }
   match.drift = pt
   let a = 0
   let b = 0
@@ -1922,25 +1921,33 @@ function stepObjectives(match, dt) {
       p.super = Math.min(100, p.super + 3.2 * dt)
     }
     if (match.mode === 'koth') {
-      if (a > 0 && b === 0) {
-        match.score[0] += teamRate(match, 0) * dt
-        st.holder = 0
-        st.contested = false
-      } else if (b > 0 && a === 0) {
-        match.score[1] += teamRate(match, 1) * dt
-        st.holder = 1
-        st.contested = false
-      } else if (a > 0 && b > 0) {
-        st.holder = 2
-        st.contested = true
+      const only = a > 0 && b === 0 ? 0 : b > 0 && a === 0 ? 1 : -1
+      st.contested = a > 0 && b > 0
+      if (st.contested) {
+        /* both teams present: capture and tickets stay put */
+      } else if (only === -1) {
+        if (st.owner === -1) st.cap = Math.max(0, st.cap - dt / spec.capTime)
+      } else if (st.owner === only) {
+        st.cap = 1
+      } else if (st.owner !== -1 && st.owner !== only) {
+        st.cap -= dt / spec.capTime
+        if (st.cap <= 0) {
+          st.owner = -1
+          st.cap = 0
+          emit(match, { type: 'hill', holder: -1 })
+        }
       } else {
-        st.holder = -1
-        st.contested = false
+        st.cap += dt / spec.capTime
+        if (st.cap >= 1 - 1e-4) {
+          st.owner = only
+          st.cap = 1
+          emit(match, { type: 'hill', holder: only })
+        }
       }
-      if (st._prev !== undefined && st.holder !== st._prev && st.holder !== 2) {
-        emit(match, { type: 'hill', holder: st.holder })
+      st.holder = st.contested ? 2 : st.owner
+      if (!st.contested && st.owner === only && only !== -1) {
+        match.score[st.owner] += teamRate(match, st.owner) * dt
       }
-      st._prev = st.holder
     } else {
       const only = a > 0 && b === 0 ? 0 : b > 0 && a === 0 ? 1 : -1
       st.contested = a > 0 && b > 0

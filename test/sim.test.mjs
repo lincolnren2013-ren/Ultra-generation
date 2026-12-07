@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CHAR_ORDER, CHARS, DT, LINKS, SPAWNS, WAYPOINTS, WEAPONS } from '../src/shared/defs.js'
+import { CHAR_ORDER, CHARS, DT, LINKS, POINTS, SPAWNS, WAYPOINTS, WEAPONS } from '../src/shared/defs.js'
 import { thinkBot } from '../src/shared/bots.js'
 import {
   createMatch, difficulty, lookDir, overlapsMap, shortestPath, spawnFighter, stepMatch, yawTo,
@@ -60,7 +60,7 @@ test('stairs carry a runner onto the hill', () => {
   const match = play()
   const p = spawnFighter(match, { id: 'p', name: 'P', team: 0, character: 'sable' })
   p._match = match
-  p.pos = { x: 8.4, y: 0, z: 0 }
+  p.pos = { x: 15, y: 0, z: 0 }
   p.yaw = yawTo(-1, 0)
   let maxY = 0
   for (let i = 0; i < 100; i++) {
@@ -78,23 +78,31 @@ test('stairs carry a runner onto the hill', () => {
 test('the hill scores for the team standing on it and pauses when contested', () => {
   const match = play('koth')
   const a = spawnFighter(match, { id: 'a', name: 'A', team: 0, character: 'vesper' })
-  a.pos = { x: 0.2, y: 1.12, z: 2.35 }
+  a.pos = { x: 4.2, y: POINTS.B.y, z: 2.6 }
   a.invuln = 0
   a._match = match
   hold(a, { yaw: 0 }, 60)
-  assert.ok(match.score[0] > 5, `score ${match.score[0]}`)
+  assert.equal(match.points.B.owner, -1)
+  assert.ok(match.score[0] < 0.05, `tickets before capture ${match.score[0]}`)
+  hold(a, { yaw: 0 }, 240)
+  assert.equal(match.points.B.owner, 0)
+  const owned = match.score[0]
+  hold(a, { yaw: 0 }, 60)
+  assert.ok(match.score[0] > owned + 0.6, `hill tickets ${match.score[0]}`)
   const b = spawnFighter(match, { id: 'b', name: 'B', team: 1, character: 'gaff' })
-  b.pos = { x: -0.4, y: 1.12, z: 2.15 }
+  b.pos = { x: 3.4, y: POINTS.B.y, z: 2.2 }
   b.invuln = 0
   const before = match.score[0]
+  const cap = match.points.B.cap
   hold(a, { yaw: 0 }, 40)
-  assert.ok(match.score[0] - before < 0.2, 'contested hill should not tick')
+  assert.ok(match.score[0] - before < 0.05, 'contested hill should not tick')
+  assert.equal(match.points.B.cap, cap)
 })
 
 test('domination capture takes time and then scores', () => {
   const match = play('dom')
   const a = spawnFighter(match, { id: 'a', name: 'A', team: 0, character: 'sable' })
-  a.pos = { x: -11, y: 0, z: -9.55 }
+  a.pos = { x: POINTS.A.x, y: POINTS.A.y, z: POINTS.A.z }
   a.invuln = 0
   a._match = match
   hold(a, {}, 30)
@@ -118,7 +126,7 @@ test('blink and grapple move their kits differently', () => {
   assert.ok(v.pos.x - x0 > 4, `blink dx ${v.pos.x - x0}`)
 
   const g = spawnFighter(match, { id: 'g', name: 'G', team: 1, character: 'gaff' })
-  g.pos = { x: -12.2, y: 0, z: 0 }
+  g.pos = { x: -16, y: 0, z: 0 }
   g.invuln = 0
   g.yaw = yawTo(1, 0)
   g.pitch = 0.05
@@ -138,8 +146,8 @@ test('no weapon, melee, or super hit one-shots any full health kit', () => {
       const def = spawnFighter(match, { id: 'def', name: 'Def', team: 1, character: defId })
       atk.invuln = 0
       def.invuln = 0
-      atk.pos = { x: 0, y: 1.12, z: 1.9 }
-      def.pos = { x: 0, y: 1.12, z: 3.35 }
+      atk.pos = { x: 0, y: 0, z: 16 }
+      def.pos = { x: 0, y: 0, z: 17.45 }
       const dx = def.pos.x - atk.pos.x
       const dz = def.pos.z - atk.pos.z
       atk.yaw = yawTo(dx, dz)
@@ -231,8 +239,8 @@ test('shields stop enemy rounds and ignore the owner', () => {
   const e = spawnFighter(match, { id: 'e', name: 'E', team: 1, character: 'nyx' })
   s.invuln = 0
   e.invuln = 0
-  s.pos = { x: -2, y: 0, z: 10 }
-  e.pos = { x: 5, y: 0, z: 10 }
+  s.pos = { x: -2, y: 0, z: 18 }
+  e.pos = { x: 5, y: 0, z: 18 }
   s.yaw = yawTo(1, 0)
   s._match = match
   hold(s, { ability: true, yaw: s.yaw }, 1)
@@ -250,8 +258,8 @@ function placeDuel(match, mode) {
   const b = spawnFighter(match, { id: 'b', name: 'B', team: 1, character: 'nyx' })
   a.invuln = 0
   b.invuln = 0
-  a.pos = { x: -2, y: 0, z: 10 }
-  b.pos = { x: 1.2, y: 0, z: 10 }
+  a.pos = { x: -2, y: 0, z: 18 }
+  b.pos = { x: 1.2, y: 0, z: 18 }
   b.hp = 8
   const dx = b.pos.x - a.pos.x
   const dz = b.pos.z - a.pos.z
@@ -315,9 +323,9 @@ test('secret goals stay, break, and pay out activities', () => {
   match.time = 34
   const c = spawnFighter(match, { id: 'c', name: 'C', team: 1, character: 'sable' })
   c.invuln = 0
-  c.pos = { x: 1.2, y: 0, z: 10 }
+  c.pos = { x: 1.2, y: 0, z: 18 }
   c.hp = 8
-  a.pos = { x: -2, y: 0, z: 10 }
+  a.pos = { x: -2, y: 0, z: 18 }
   a.super = 0
   a.mag = 8
   a.fireCd = 0
@@ -390,6 +398,148 @@ test('bots skip abilities in the opening Light and use them while Crushing', () 
   }
   assert.equal(pressed, true)
   assert.equal(hard.hunt === 'm' || hard.hunt === 'h' || hard.players.has(hard.hunt), true)
+})
+
+test('inherited object keys are not modes or characters', () => {
+  for (const key of ['constructor', '__proto__', 'toString']) {
+    const match = createMatch(key)
+    assert.equal(match.mode, 'koth')
+    const fighter = spawnFighter(match, { id: 'p', name: 'P', team: 0, character: key })
+    assert.equal(fighter.character, 'vesper')
+  }
+})
+
+test('teammates do not spawn on top of each other', () => {
+  const match = createMatch('koth')
+  const spawned = []
+  for (const team of [0, 1]) {
+    for (let n = 0; n < 2; n++) {
+      spawned.push(spawnFighter(match, {
+        id: `p${team}${n}`,
+        name: `P${team}${n}`,
+        team,
+        character: CHAR_ORDER[team * 2 + n],
+      }))
+    }
+  }
+  for (let i = 0; i < spawned.length; i++) {
+    for (let j = i + 1; j < spawned.length; j++) {
+      const gap = Math.hypot(spawned[i].pos.x - spawned[j].pos.x, spawned[i].pos.z - spawned[j].pos.z)
+      assert.ok(gap > 1, `fighters ${i} and ${j} are ${gap.toFixed(2)} apart`)
+    }
+  }
+  for (const fighter of spawned) {
+    assert.equal(overlapsMap(fighter.pos.x, 0.9, fighter.pos.z), false)
+  }
+})
+
+function shotsInOneSecond(interval) {
+  let cd = 0
+  let n = 0
+  for (let i = 0; i < 60; i++) {
+    cd = Math.max(0, cd - DT)
+    if (cd <= 0) {
+      n += 1
+      cd = interval
+    }
+  }
+  return n
+}
+
+function bodyTtk(id, hp = 120) {
+  const w = WEAPONS[id]
+  const per = w.damage * w.pellets
+  const shots = Math.ceil(hp / per)
+  return (Math.max(1, shots) - 1) * w.interval
+}
+
+test('a held trigger fires on the weapon interval', () => {
+  const match = play('tdm')
+  const p = spawnFighter(match, { id: 'p', name: 'P', team: 0, character: 'vesper' })
+  p.invuln = 0
+  p._match = match
+  const before = p.mag
+  hold(p, { fire: true, pitch: 0 }, 60)
+  const spent = before - p.mag
+  assert.equal(spent, shotsInOneSecond(WEAPONS.smg.interval))
+  assert.ok(spent > 8, `wisp spent ${spent}`)
+})
+
+test('primary and secret body time to kill stays in band', () => {
+  for (const id of ['smg', 'coil', 'ar', 'breaker']) {
+    const t = bodyTtk(id)
+    assert.ok(t >= 0.95 && t <= 1.25, `${id} ttk ${t}`)
+  }
+  const dmr = bodyTtk('dmr')
+  assert.ok(dmr >= 1.2 && dmr <= 1.5, `dmr ttk ${dmr}`)
+  const closeShot = bodyTtk('shot')
+  assert.ok(closeShot < bodyTtk('ar') && closeShot < bodyTtk('dmr'), `shotgun close ${closeShot}`)
+  for (const id of ['halo', 'sunspike', 'whisper']) {
+    const t = bodyTtk(id)
+    assert.ok(t >= 0.85, `${id} ttk ${t}`)
+  }
+  for (const id of CHAR_ORDER) {
+    assert.ok(CHARS[id].hp >= 110 && CHARS[id].hp <= 140, `${id} hp ${CHARS[id].hp}`)
+  }
+  assert.ok(difficulty(0).damage >= 0.45 && difficulty(0).damage <= 0.55)
+  assert.ok(difficulty(0).aim > difficulty(34).aim)
+  assert.ok(difficulty(34).damage >= 0.75 && difficulty(34).damage <= 0.85)
+  assert.ok(difficulty(34).reaction >= 0.35)
+  const match = play('tdm')
+  const atk = spawnFighter(match, { id: 'a', name: 'A', team: 0, character: 'gaff' })
+  const def = spawnFighter(match, { id: 'd', name: 'D', team: 1, character: 'sable' })
+  atk.invuln = 0
+  def.invuln = 0
+  atk.weaponId = 'shot'
+  atk.mag = 6
+  atk._match = match
+  function blast(dist) {
+    atk.pos = { x: -2, y: 0, z: 22 }
+    def.pos = { x: -2, y: 0, z: 22 - dist }
+    def.hp = 140
+    def.shield = 0
+    def.alive = true
+    atk.yaw = yawTo(0, -1)
+    atk.pitch = Math.atan2(1.05 - 1.56, dist)
+    atk.fireCd = 0
+    atk.shotIndex = 3
+    const before = def.hp
+    hold(atk, { fire: true, yaw: atk.yaw, pitch: atk.pitch }, 1)
+    return before - def.hp
+  }
+  const near = blast(2.2)
+  const mid = blast(12)
+  assert.ok(near > 40, `close shotgun ${near}`)
+  assert.ok(mid < near * 0.55, `mid shotgun ${mid} vs close ${near}`)
+})
+
+test('enemy bots walk the hill and shoot a visible player', () => {
+  const match = play('koth')
+  const you = spawnFighter(match, { id: 'you', name: 'You', team: 0, character: 'vesper' })
+  you.invuln = 0
+  you.pos = { x: POINTS.B.x + 4.2, y: POINTS.B.y, z: POINTS.B.z + 2.4 }
+  you._match = match
+  const foes = [0, 1].map((n) => spawnFighter(match, {
+    id: `e${n}`,
+    name: `E${n}`,
+    team: 1,
+    character: n ? 'gaff' : 'sable',
+    isBot: true,
+  }))
+  const start = foes.map((b) => Math.hypot(b.pos.x, b.pos.z))
+  const hp0 = you.hp
+  for (let i = 0; i < 20 * 60; i++) {
+    you.inbox = [{
+      seq: i + 1, forward: 0, strafe: 0, jump: false, slide: false, fire: false, aim: false,
+      reload: false, ability: false, gadget: false, melee: false, super: false, yaw: 0, pitch: 0,
+    }]
+    stepMatch(match, DT)
+  }
+  const nearer = foes.some((b, i) => Math.hypot(b.pos.x, b.pos.z) < start[i] - 4)
+  const dealt = you.hp < hp0 || foes.some((b) => b.damage > 0)
+  assert.ok(nearer, `bots stayed out ${foes.map((b) => Math.hypot(b.pos.x, b.pos.z).toFixed(1)).join(',')}`)
+  assert.ok(dealt, `no damage hp ${you.hp} from ${hp0}`)
+  assert.ok(match.score[0] < 40, `tickets ${match.score[0]}`)
 })
 
 test('look direction matches yaw zero as north', () => {

@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { BOXES, POINTS } from '../shared/defs.js'
+import { BOXES, MAP_SCALE, POINTS } from '../shared/defs.js'
 import { MAT, add, box, lathe } from './materials.js'
 import { buildMelee, buildWeapon } from './guns.js'
 
@@ -153,7 +153,7 @@ function dressTruss(b) {
     add(g, new THREE.CylinderGeometry(0.012, 0.012, 0.55, 6), MAT.metal, x, -0.1, z)
     const lamp = add(g, new THREE.SphereGeometry(0.08, 12, 10), lampMaterial(i), x, -0.42, z)
     lamp.castShadow = false
-    const light = new THREE.PointLight(LAMP_COLORS[i % LAMP_COLORS.length], 6, 7, 2)
+    const light = new THREE.PointLight(LAMP_COLORS[i % LAMP_COLORS.length], 6, 7 * MAP_SCALE, 2)
     light.position.set(x, -0.42, z)
     g.add(light)
   }
@@ -178,7 +178,7 @@ function lampPost(x, z) {
   box(g, 0.08, 3.05, 0.08, MAT.polymer, 0, 1.52, 0, 0, 0, 0, 0.015)
   const bulb = add(g, new THREE.SphereGeometry(0.13, 14, 12), lampMaterial(i), 0, 3.22, 0)
   bulb.castShadow = false
-  const light = new THREE.PointLight(LAMP_COLORS[i % LAMP_COLORS.length], 10, 8.5, 2)
+  const light = new THREE.PointLight(LAMP_COLORS[i % LAMP_COLORS.length], 10, 8.5 * MAP_SCALE, 2)
   light.position.set(0, 3.15, 0)
   g.add(light)
   g.position.set(x, 0, z)
@@ -232,11 +232,11 @@ export function buildEnvironment(scene) {
     new THREE.SphereGeometry(3.2, 16, 12),
     new THREE.MeshBasicMaterial({ color: '#ffd27a', fog: false, depthWrite: false }),
   )
-  sun.position.set(46, 74, 28)
+  sun.position.set(46 * MAP_SCALE, 74, 28 * MAP_SCALE)
   scene.add(sun)
   const blocks = [
     [36, 10, 26, 8, 5], [44, 14, -18, 6, 6], [-38, 12, 22, 7, 5], [-46, 16, -14, 6, 7],
-  ]
+  ].map(([x, h, z, w, d]) => [x * MAP_SCALE, h, z * MAP_SCALE, w * MAP_SCALE, d * MAP_SCALE])
   for (const [x, h, z, w, d] of blocks) {
     const block = box(scene, w, h, d, MAT.concreteDark, x, h / 2, z, 0, 0, 0, 0.2)
     block.castShadow = false
@@ -257,16 +257,16 @@ function floorGeo(w, d) {
 export function buildArena(scene) {
   const root = new THREE.Group()
   scene.add(root)
-  const floor = new THREE.Mesh(floorGeo(46, 40), MAT.concrete)
+  const floor = new THREE.Mesh(floorGeo(46 * MAP_SCALE, 40 * MAP_SCALE), MAT.concrete)
   floor.rotation.x = -Math.PI / 2
   floor.receiveShadow = true
   root.add(floor)
-  const lane = new THREE.Mesh(floorGeo(24, 2.2), MAT.metal)
+  const lane = new THREE.Mesh(floorGeo(24 * MAP_SCALE, 2.2 * MAP_SCALE), MAT.metal)
   lane.rotation.x = -Math.PI / 2
   lane.position.y = 0.02
   lane.receiveShadow = true
   root.add(lane)
-  const skirt = new THREE.Mesh(new THREE.CircleGeometry(78, 36), MAT.dirt)
+  const skirt = new THREE.Mesh(new THREE.CircleGeometry(78 * MAP_SCALE, 36), MAT.dirt)
   skirt.rotation.x = -Math.PI / 2
   skirt.position.y = -0.04
   root.add(skirt)
@@ -283,10 +283,15 @@ export function buildArena(scene) {
   }
 
   lampSerial = 0
-  root.add(lampPost(-7.2, -7.2), lampPost(7.2, 7.2), lampPost(-7.4, 7.5), lampPost(7.5, -7.3))
-  box(root, 0.7, 0.5, 0.7, MAT.polymer, 11.1, 0.26, 0.15, 0, 0, 0, 0.04)
-  box(root, 0.72, 0.06, 0.72, MAT.trim, 11.1, 0.54, 0.15, 0, 0, 0, 0.01)
-  box(root, 0.7, 0.5, 0.7, MAT.polymer, -11.1, 0.26, -0.2, 0, 0, 0, 0.04)
+  root.add(
+    lampPost(-7.2 * MAP_SCALE, -7.2 * MAP_SCALE),
+    lampPost(7.2 * MAP_SCALE, 7.2 * MAP_SCALE),
+    lampPost(-7.4 * MAP_SCALE, 7.5 * MAP_SCALE),
+    lampPost(7.5 * MAP_SCALE, -7.3 * MAP_SCALE),
+  )
+  box(root, 0.7, 0.5, 0.7, MAT.polymer, 11.1 * MAP_SCALE, 0.26, 0.15 * MAP_SCALE, 0, 0, 0, 0.04)
+  box(root, 0.72, 0.06, 0.72, MAT.trim, 11.1 * MAP_SCALE, 0.54, 0.15 * MAP_SCALE, 0, 0, 0, 0.01)
+  box(root, 0.7, 0.5, 0.7, MAT.polymer, -11.1 * MAP_SCALE, 0.26, -0.2 * MAP_SCALE, 0, 0, 0, 0.04)
 
   const beacons = {}
   for (const id of ['A', 'B', 'C']) {
@@ -307,9 +312,10 @@ export function buildArena(scene) {
     root.add(g)
     beacons[id] = { torus, beam, y: pt.y || 0 }
   }
-  const hillRing = new THREE.Mesh(new THREE.TorusGeometry(3.55, 0.03, 8, 48), MAT.lime)
+  const hill = BOXES.find((b) => b.tag === 'hill')
+  const hillRing = new THREE.Mesh(new THREE.TorusGeometry(3.55 * MAP_SCALE, 0.03, 8, 48), MAT.lime)
   hillRing.rotation.x = Math.PI / 2
-  hillRing.position.y = 1.18
+  hillRing.position.y = (hill ? hill.maxY : 1.12 * MAP_SCALE) + 0.06
   root.add(hillRing)
   return { beacons, root }
 }

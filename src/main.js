@@ -1,5 +1,6 @@
 import { BOXES, CHAR_ORDER, CHARS, MELEES, MODES, WEAPONS } from './shared/defs.js'
-import { createMatch, predictStep, spawnFighter } from './shared/sim.js'
+import { createMatch, predictStep, pushInput, snapshot, spawnFighter, startCountdown, stepMatch } from './shared/sim.js'
+import { thinkBot } from './shared/bots.js'
 import { createView } from './render.js'
 import { createAudio } from './audio.js'
 import { bindHud } from './hud.js'
@@ -22,8 +23,8 @@ const errorEl = document.getElementById('menu-error')
 
 let mode = localStorage.getItem('ug-mode') || 'koth'
 let character = localStorage.getItem('ug-char') || 'vesper'
-if (!CHARS[character]) character = 'vesper'
-if (!MODES[mode]) mode = 'koth'
+if (!Object.hasOwn(CHARS, character)) character = 'vesper'
+if (!Object.hasOwn(MODES, mode)) mode = 'koth'
 nameInput.value = localStorage.getItem('ug-name') || 'Runner'
 if (params.get('room')) codeInput.value = params.get('room').toUpperCase()
 
@@ -38,6 +39,12 @@ const look = { yaw: 0, pitch: 0 }
 let engaged = false
 let paused = false
 let playing = false
+let wantMatch = false
+let roomCode = null
+let resumes = 0
+let seekMatchAt = 0
+let localMatch = null
+const BOT_NAMES = ['Moth', 'Pike', 'Quarry', 'Flick', 'Harrow', 'Lattice']
 let snap = null
 let selfId = null
 let predicted = null
@@ -97,12 +104,7 @@ function buildRoster() {
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.className = `card ${id === character ? 'on' : ''}`
-    const speed = Math.min(100, Math.round((spec.speed / 9) * 100))
-    const hp = Math.min(100, Math.round((spec.hp / 165) * 100))
-    btn.innerHTML = `<span class="role">${spec.role}</span><strong>${spec.name}</strong>
-      <p>${spec.blurb}</p>
-      <p class="kit"><b>${spec.ability}</b> · ${weapon.name} · ${spec.gadget}</p>
-      <div class="bars"><i title="Pace"><span style="width:${speed}%"></span></i><i title="Fortitude"><span style="width:${hp}%"></span></i></div>`
+    btn.innerHTML = `<span class="role">${spec.role}</span><strong>${spec.name}</strong>${id === character ? `<p class="kit"><b>${spec.ability}</b> · ${weapon.name}</p>` : ''}`
     btn.addEventListener('click', () => {
       character = id
       localStorage.setItem('ug-char', id)
@@ -115,15 +117,17 @@ function buildRoster() {
 
 buildModes()
 buildRoster()
+connect()
 
 function connect() {
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  ws = new WebSocket(`${proto}://${location.host}/ws`)
+  ws = new WebSocket(`${proto}://${location.host}/api/ws`)
   ws.addEventListener('open', () => {
     audio.unlock()
-    if (outbox) {
-      ws.send(JSON.stringify(outbox))
+    const msg = outbox || (wantMatch && !playing ? ticket() : null)
+    if (msg) {
+      ws.send(JSON.stringify(msg))
       outbox = null
     }
   })
@@ -132,36 +136,136 @@ function connect() {
     try { msg = JSON.parse(ev.data) } catch { return }
     if (msg.t === 'state') onState(msg)
     else if (msg.t === 'lobby') onLobby(msg)
-    else if (msg.t === 'error') showError(msg.message)
-    else if (msg.t === 'pong' && msg.at) ping = performance.now() - msg.at
+    else if (msg.t === 'error') {
+      if (wantMatch && roomCode && /room/i.test(msg.message || '')) {
+        roomCode = null
+        send({ t: 'create', quick: true, name: nameInput.value, character, mode })
+        return
+      }
+      showError(msg.message)
+      if (!wantMatch) restoreMenu()
+    } else if (msg.t === 'pong' && msg.at) ping = performance.now() - msg.at
   })
   ws.addEventListener('close', () => {
-    if (playing) hud.announce('Link lost')
+    if (localMatch) return
+    if (wantMatch) {
+      if (playing) hud.announce('Link lost')
+      setTimeout(resumeMatch, 150)
+      return
+    }
+    if (menu.hidden) restoreMenu()
   })
 }
 
-function send(msg) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg))
-  else {
-    outbox = msg
-    connect()
+function ticket() {
+  return roomCode
+    ? { t: 'join', code: roomCode, name: nameInput.value, character }
+    : { t: 'create', quick: true, name: nameInput.value, character, mode }
+}
+
+function resumeMatch() {
+  if (localMatch || !wantMatch) return
+  if (ws && ws.readyState === 1) {
+    if (!playing) ws.send(JSON.stringify(ticket()))
+    return
   }
+  if (ws && ws.readyState === 0) return
+  resumes += 1
+  outbox = ticket()
+  setTimeout(connect, Math.min(1000, 150 * resumes))
+}
+
+function restoreMenu() {
+  if (localMatch || wantMatch) return
+  engaged = false
+  menu.hidden = false
+  hudEl.hidden = true
+  gate.hidden = true
+  document.getElementById('deploy').disabled = false
+  document.getElementById('host').disabled = false
+}
+
+function send(msg) {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify(msg))
+    return
+  }
+  if (msg.t === 'input' || msg.t === 'ping' || msg.t === 'pause') {
+    if (wantMatch) resumeMatch()
+    return
+  }
+  outbox = msg
+  connect()
+}
+
+function armQuickMatch() {
+  const match = createMatch(mode)
+  match.think = thinkBot
+  const me = spawnFighter(match, {
+    id: 'you',
+    name: nameInput.value.trim() || 'Runner',
+    team: 0,
+    character,
+    isBot: false,
+  })
+  let n = 0
+  for (const team of [0, 1]) {
+    while ([...match.players.values()].filter((p) => p.team === team).length < 2) {
+      const taken = new Set([...match.players.values()].map((p) => p.character))
+      const pick = CHAR_ORDER.find((id) => !taken.has(id)) || 'gaff'
+      spawnFighter(match, {
+        id: `b${n}`,
+        name: BOT_NAMES[n % BOT_NAMES.length],
+        team,
+        character: pick,
+        isBot: true,
+      })
+      n += 1
+    }
+  }
+  startCountdown(match, 3.2)
+  const spawned = match.players.get(me.id)
+  localMatch = match
+  selfId = spawned.id
+  predicted = spawned
+  look.yaw = spawned.yaw
+  look.pitch = spawned.pitch
+  snap = snapshot(match, selfId)
+  playing = true
+  introUntil = performance.now() + 6500
+  resumes = 0
 }
 
 function deploy(quick) {
   showError('')
   localStorage.setItem('ug-name', nameInput.value.trim() || 'Runner')
   document.getElementById('deploy').disabled = true
+  if (quick) {
+    wantMatch = true
+    seekMatchAt = performance.now()
+    armQuickMatch()
+    return
+  }
+  wantMatch = false
+  localMatch = null
   send({
     t: 'create',
-    quick,
+    quick: false,
     name: nameInput.value,
     character,
     mode,
   })
 }
 
-document.getElementById('deploy').addEventListener('click', () => { audio.ui(); deploy(true) })
+document.getElementById('deploy').addEventListener('click', () => {
+  audio.ui()
+  engaged = true
+  gate.hidden = true
+  menu.hidden = true
+  hudEl.hidden = false
+  askLock()
+  deploy(true)
+})
 document.getElementById('host').addEventListener('click', () => { audio.ui(); deploy(false) })
 document.getElementById('join').addEventListener('submit', (e) => {
   e.preventDefault()
@@ -304,14 +408,17 @@ function reconcile(msg) {
 }
 
 function onState(msg) {
+  if (localMatch) return
   if (msg.t !== 'state' && !msg.players) return
   const previousId = selfId
   selfId = msg.selfId
   if (previousId && previousId !== selfId) {
     predicted = null
     pending = []
-    engaged = false
+    if (!wantMatch) engaged = false
   }
+  resumes = 0
+  if (msg.code) roomCode = msg.code
   try {
     reconcile(msg)
   } catch (err) {
@@ -323,7 +430,7 @@ function onState(msg) {
   menu.hidden = true
   lobby.hidden = true
   hudEl.hidden = false
-  if (!engaged && msg.phase !== 'end') gate.hidden = false
+  gate.hidden = engaged || msg.phase === 'end'
   if (msg.phase === 'play' && introUntil === 0) {
     const me = msg.players.find((p) => p.id === selfId)
     if (me && CHARS[me.character]) introUntil = performance.now() + 6500
@@ -411,6 +518,25 @@ function handleEvents(events) {
   }
 }
 
+const kick = { pitch: 0, yaw: 0, recover: 8 }
+
+function settleKick(dt) {
+  if (!kick.pitch && !kick.yaw) return
+  const k = 1 - Math.exp(-kick.recover * dt)
+  kick.pitch -= kick.pitch * k
+  kick.yaw -= kick.yaw * k
+  if (Math.abs(kick.pitch) < 0.0004) kick.pitch = 0
+  if (Math.abs(kick.yaw) < 0.0004) kick.yaw = 0
+}
+
+function addKick(weapon, aim) {
+  const p = weapon.recoil * (aim ? 0.008 : 0.014)
+  const y = (Math.random() * 2 - 1) * weapon.recoilYaw * 0.03
+  kick.pitch = Math.min(0.05, kick.pitch + p)
+  kick.yaw = Math.max(-0.03, Math.min(0.03, kick.yaw + y))
+  kick.recover = weapon.recover || 8
+}
+
 function sampleInput() {
   const control = engaged && !paused
   const forward = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
@@ -434,8 +560,32 @@ function sampleInput() {
 }
 
 function simTick() {
-  if (!playing || !snap || !predicted || !engaged || paused) return
+  if (!playing || !snap || !predicted || paused || document.hidden) return
   if (snap.phase === 'end' || snap.phase === 'lobby') return
+  settleKick(1 / 60)
+  if (localMatch) {
+    const me = localMatch.players.get(selfId)
+    if (!me) return
+    const input = sampleInput()
+    input.seq = ++seq
+    pushInput(me, input)
+    stepMatch(localMatch, 1 / 60)
+    const shot = snapshot(localMatch, selfId)
+    snap = shot
+    predicted = localMatch.players.get(selfId)
+    if (shot.events && shot.events.length) {
+      visualEvents.push(...shot.events)
+      handleEvents(shot.events)
+    }
+    if (predicted && predicted.justShot) {
+      const spec = CHARS[predicted.character]
+      view.localFire(predicted.justShot, spec.color)
+      const weapon = WEAPONS[predicted.weaponId] || WEAPONS[spec.weapon]
+      audio.shot(weapon.audio || weapon.id)
+      addKick(weapon, input.aim)
+    }
+    return
+  }
   const input = sampleInput()
   input.seq = ++seq
   pending.push(input)
@@ -450,8 +600,7 @@ function simTick() {
     view.localFire(predicted.justShot, spec.color)
     const weapon = WEAPONS[predicted.weaponId] || WEAPONS[spec.weapon]
     audio.shot(weapon.audio || weapon.id)
-    look.pitch += weapon.recoil * (input.aim ? 0.035 : 0.055)
-    look.yaw += (Math.random() * 2 - 1) * weapon.recoilYaw * 0.35
+    addKick(weapon, input.aim)
   }
 }
 
@@ -476,27 +625,73 @@ window.addEventListener('keyup', (e) => {
   keys[e.code] = false
   if (e.code === 'Tab') hud.board(snap, currentMe(), false)
 })
+let swallowLook = 0
+
+function askLock() {
+  if (document.pointerLockElement === canvas) return
+  if (typeof canvas.requestPointerLock !== 'function') {
+    if (playing && !paused) gate.hidden = false
+    return
+  }
+  swallowLook = 2
+  const lock = canvas.requestPointerLock()
+  if (lock && typeof lock.catch === 'function') {
+    lock.catch(() => {
+      swallowLook = 0
+      if (playing && !paused && document.pointerLockElement !== canvas) gate.hidden = false
+    })
+  }
+}
+
+function showAimGate() {
+  const title = gate.querySelector('h2')
+  if (title) title.textContent = 'Click to aim'
+  gate.hidden = false
+}
+
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === canvas) {
+    swallowLook = 2
+    return
+  }
+  if (playing && !paused && snap && snap.phase !== 'end' && snap.phase !== 'lobby') showAimGate()
+})
+
 canvas.addEventListener('contextmenu', (e) => e.preventDefault())
-canvas.addEventListener('mousedown', (e) => {
-  if (!playing) return
+canvas.addEventListener('pointerdown', (e) => {
+  if (!playing || paused) return
+  if (canvas.setPointerCapture) {
+    try { canvas.setPointerCapture(e.pointerId) } catch { /* the lock owns the pointer */ }
+  }
   engage()
   if (e.button === 0) buttons.fire = true
   if (e.button === 2) buttons.aim = true
 })
-window.addEventListener('mouseup', (e) => {
+function releasePointer(e) {
+  if (e.button === 0 && (e.buttons & 1)) return
+  if (e.button === 2 && (e.buttons & 2)) return
   if (e.button === 0) buttons.fire = false
   if (e.button === 2) buttons.aim = false
-})
+}
+canvas.addEventListener('pointerup', releasePointer)
+canvas.addEventListener('pointercancel', releasePointer)
 canvas.addEventListener('mousemove', (e) => {
-  if (!playing || !engaged || paused) return
-  if (document.pointerLockElement === canvas || debug || engaged) {
-    look.yaw -= e.movementX * sens
-    look.pitch -= e.movementY * sens
-    look.pitch = Math.max(-1.35, Math.min(1.35, look.pitch))
+  if (!playing || paused) return
+  const locked = document.pointerLockElement === canvas
+  if (!locked && !debug) return
+  if (swallowLook > 0) {
+    if (e.movementX || e.movementY) swallowLook -= 1
+    return
   }
+  look.yaw -= e.movementX * sens
+  look.pitch -= e.movementY * sens
+  look.pitch = Math.max(-1.35, Math.min(1.35, look.pitch))
 })
 canvas.addEventListener('click', () => {
-  if (playing) engage()
+  if (playing && !paused) engage()
+})
+gate.addEventListener('click', () => {
+  if (playing && !paused) engage()
 })
 
 function engage() {
@@ -504,8 +699,7 @@ function engage() {
   engaged = true
   gate.hidden = true
   audio.unlock()
-  const lock = canvas.requestPointerLock?.()
-  if (lock && typeof lock.catch === 'function') lock.catch(() => {})
+  askLock()
 }
 
 document.getElementById('resume').addEventListener('click', () => {
@@ -517,6 +711,13 @@ document.getElementById('resume').addEventListener('click', () => {
 document.getElementById('quit').addEventListener('click', leaveMatch)
 document.getElementById('end-leave').addEventListener('click', leaveMatch)
 document.getElementById('rematch').addEventListener('click', () => {
+  if (localMatch) {
+    pauseEl.hidden = true
+    engaged = true
+    gate.hidden = true
+    armQuickMatch()
+    return
+  }
   send({ t: 'rematch' })
   pauseEl.hidden = true
   engaged = false
@@ -531,6 +732,9 @@ sensInput.addEventListener('input', () => {
 })
 
 function leaveMatch() {
+  localMatch = null
+  wantMatch = false
+  roomCode = null
   send({ t: 'leave' })
   playing = false
   engaged = false
@@ -577,6 +781,10 @@ function displayMe() {
 let last = performance.now()
 let acc = 0
 let pingAt = 0
+document.addEventListener('visibilitychange', () => {
+  last = performance.now()
+  acc = 0
+})
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000)
   last = now
@@ -598,6 +806,7 @@ function frame(now) {
     selfId,
     predicted: engaged ? predicted : null,
     look,
+    recoil: { pitch: kick.pitch, yaw: kick.yaw },
     engaged,
     menuCharacter: character,
     events: visualEvents,
@@ -623,6 +832,7 @@ function frame(now) {
   if (now > pingAt && ws && ws.readyState === 1) {
     pingAt = now + 1000
     send({ t: 'ping', at: now })
+    if (wantMatch && !playing && performance.now() - seekMatchAt > 1500) send(ticket())
   }
   requestAnimationFrame(frame)
 }
@@ -647,6 +857,45 @@ if (debug) {
         me: currentMe(),
         ping,
       }
+    },
+    stand(x, z, yaw) {
+      if (!localMatch || !predicted) return
+      predicted.pos.x = x
+      predicted.pos.z = z
+      predicted.vel.x = 0
+      predicted.vel.y = 0
+      predicted.vel.z = 0
+      if (typeof yaw === 'number') look.yaw = yaw
+      snap = snapshot(localMatch, selfId)
+    },
+    stillTarget(x, z, yaw) {
+      if (!localMatch) return null
+      const bot = [...localMatch.players.values()].find((p) => p.team !== predicted.team && p.alive)
+      if (!bot) return null
+      bot.pos.x = x
+      bot.pos.z = z
+      bot.pos.y = 0
+      bot.vel = { x: 0, y: 0, z: 0 }
+      if (typeof yaw === 'number') bot.yaw = yaw
+      bot.invuln = 0
+      bot.isBot = false
+      snap = snapshot(localMatch, selfId)
+      return { name: bot.name, hp: bot.hp }
+    },
+    pump(steps) {
+      if (!localMatch) return null
+      const n = Math.max(0, Math.min(600, steps | 0))
+      for (let i = 0; i < n; i++) {
+        const me = localMatch.players.get(selfId)
+        if (!me) break
+        const input = sampleInput()
+        input.seq = ++seq
+        pushInput(me, input)
+        stepMatch(localMatch, 1 / 60)
+      }
+      snap = snapshot(localMatch, selfId)
+      predicted = localMatch.players.get(selfId)
+      return snap.phase
     },
   }
 }

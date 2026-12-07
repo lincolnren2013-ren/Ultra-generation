@@ -126,7 +126,7 @@ function buildSkinned(character, team) {
     group, legL: dummy(), legR: dummy(), shinL: dummy(), shinR: dummy(),
     armL: dummy(), armR: dummy(), body, head: dummy(), visorMat: rig.visorMat, tag, mark, shadow,
     gunMount: rig.gunMount, weaponId: spec.weapon, color: spec.color, baked: true, skinned: true, anim: rig.anim,
-    muzzleSign: rig.muzzleSign,
+    muzzleSign: rig.muzzleSign, skinMats: rig.skinMats, phaseFade: rig.phaseFade,
   }
 }
 

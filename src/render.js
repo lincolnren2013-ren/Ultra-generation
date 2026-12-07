@@ -1,10 +1,5 @@
 import * as THREE from 'three'
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js'
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
-import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js'
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
-import { CHARS, PIXELS } from './shared/defs.js'
+import { CHARS, PIXELS, POINTS } from './shared/defs.js'
 import { buildActor, buildArena, buildEnvironment, buildMelee, buildViewArm, buildWeapon, environmentScene, padMesh, relicMesh, textSprite } from './look.js'
 
 const UP = new THREE.Vector3(0, 1, 0)
@@ -28,11 +23,11 @@ function glowTexture() {
 
 export function createView(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6))
+  renderer.setPixelRatio(1)
   renderer.setSize(window.innerWidth, window.innerHeight)
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.12
+  renderer.toneMappingExposure = 0.96
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
@@ -41,17 +36,17 @@ export function createView(canvas) {
   scene.fog = new THREE.Fog(FOG, 28, 78)
   const pmrem = new THREE.PMREMGenerator(renderer)
   scene.environment = pmrem.fromScene(environmentScene(), 0.04).texture
-  scene.environmentIntensity = 0.72
+  scene.environmentIntensity = 0.55
   pmrem.dispose()
 
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.08, 260)
   camera.rotation.order = 'YXZ'
 
-  const hemi = new THREE.HemisphereLight('#c9a0ff', '#e6b15a', 1.45)
+  const hemi = new THREE.HemisphereLight('#c9a0ff', '#e6b15a', 0.92)
   scene.add(hemi)
-  const sun = new THREE.DirectionalLight('#ffd27a', 2.6)
+  const sun = new THREE.DirectionalLight('#ffd27a', 1.65)
   sun.position.set(22, 28, 14)
-  sun.castShadow = true
+  sun.castShadow = false
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.camera.near = 2
   sun.shadow.camera.far = 80
@@ -63,20 +58,25 @@ export function createView(canvas) {
   sun.shadow.normalBias = 0.025
   sun.shadow.radius = 2
   scene.add(sun)
-  const fill = new THREE.DirectionalLight('#7ee7ff', 0.85)
+  const fill = new THREE.DirectionalLight('#7ee7ff', 0.42)
   fill.position.set(-22, 16, -10)
   scene.add(fill)
-  const rim = new THREE.DirectionalLight('#ff6ad5', 0.4)
+  const rim = new THREE.DirectionalLight('#ff6ad5', 0.22)
   rim.position.set(-4, 10, 20)
   scene.add(rim)
-  const gunLight = new THREE.PointLight('#fff6ea', 3.2, 4.2, 2)
+  const gunLight = new THREE.PointLight('#fff6ea', 1.5, 3.4, 2)
   gunLight.position.set(0.15, 0.22, -0.15)
   camera.add(gunLight)
 
-  const built = buildArena(scene)
-  const beacons = built.beacons
-  const arenaRoot = built.root
-  buildEnvironment(scene)
+  let arenaRoot = null
+  let beacons = null
+  function ensureYard() {
+    if (arenaRoot) return
+    const built = buildArena(scene)
+    beacons = built.beacons
+    arenaRoot = built.root
+    buildEnvironment(scene)
+  }
   const raycaster = new THREE.Raycaster()
   const shadowDown = new THREE.Vector3(0, -1, 0)
   const shadowOrigin = new THREE.Vector3()
@@ -143,17 +143,15 @@ export function createView(canvas) {
   seismic.visible = false
   scene.add(seismic)
   let seismicLife = 0
-
-  const composer = new EffectComposer(renderer)
-  composer.addPass(new RenderPass(scene, camera))
-  const ssao = new SSAOPass(scene, camera, window.innerWidth, window.innerHeight)
-  ssao.kernelRadius = 0.55
-  ssao.minDistance = 0.001
-  ssao.maxDistance = 0.14
-  composer.addPass(ssao)
-  const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.42, 0.84)
-  composer.addPass(bloom)
-  composer.addPass(new OutputPass())
+  const menuPad = new THREE.Mesh(
+    new THREE.CircleGeometry(5.5, 24),
+    new THREE.MeshStandardMaterial({ color: '#d7c4a8', roughness: 0.92, metalness: 0.02 }),
+  )
+  menuPad.rotation.x = -Math.PI / 2
+  menuPad.position.set(0, 1.08, 2.45)
+  menuPad.receiveShadow = false
+  scene.add(menuPad)
+  let matchPixels = false
 
   function resize() {
     const w = window.innerWidth
@@ -161,8 +159,6 @@ export function createView(canvas) {
     camera.aspect = w / Math.max(1, h)
     camera.updateProjectionMatrix()
     renderer.setSize(w, h)
-    composer.setSize(w, h)
-    ssao.setSize(w, h)
   }
   window.addEventListener('resize', resize)
 
@@ -225,22 +221,23 @@ export function createView(canvas) {
       ? { group: buildMelee('hookblade'), muzzle: null, gltf: true }
       : buildWeapon(id)
     if (meleeHold) gun.muzzle = gun.group.userData.muzzle || null
+    const arm = buildViewArm(armColor)
+    arm.position.set(0.16, -0.23, -0.46)
+    arm.rotation.set(0.35, 0.2, 0.15)
     if (meleeHold) {
-      gun.group.rotation.set(-0.85, Math.PI - 0.25, 0.55)
-      gun.group.position.set(0.18, -0.14, -0.42)
+      gun.group.rotation.set(0, Math.PI, 0)
+      gun.group.position.set(0.16, -0.16, -0.42)
       gun.group.scale.setScalar(1)
-      viewRoot.add(gun.group)
+      viewRoot.add(arm, gun.group)
     } else if (gun.gltf) {
-      gun.group.rotation.set(0.2, Math.PI - 0.42, 0.05)
-      gun.group.position.set(0.2, -0.2, -0.46)
+      gun.group.rotation.set(0, Math.PI, 0)
+      gun.group.position.set(0.16, -0.18, -0.5)
       gun.group.scale.setScalar(1)
-      viewRoot.add(gun.group)
+      viewRoot.add(arm, gun.group)
     } else {
-      gun.group.rotation.set(0.06, 1.05, -0.18)
-      gun.group.position.set(0.22, -0.16, -0.38)
+      gun.group.rotation.set(0, 0, 0)
+      gun.group.position.set(0.2, -0.16, -0.42)
       gun.group.scale.setScalar(1.85)
-      const arm = buildViewArm(armColor)
-      arm.position.set(0.02, -0.08, 0.02)
       viewRoot.add(arm, gun.group)
     }
     muzzle = gun.muzzle
@@ -296,6 +293,33 @@ export function createView(canvas) {
     return actor
   }
 
+  const muzzleAxis = new THREE.Vector3()
+  const muzzleForward = new THREE.Vector3()
+  const muzzleQuat = new THREE.Quaternion()
+  const parentQuat = new THREE.Quaternion()
+  const muzzleUp = new THREE.Vector3()
+  const muzzleHint = new THREE.Vector3()
+  const rollQuat = new THREE.Quaternion()
+  function pointMuzzle(actor, pitch) {
+    const mount = actor.gunMount
+    const parent = mount.parent
+    if (!parent) return
+    actor.group.updateWorldMatrix(true, false)
+    parent.updateWorldMatrix(true, false)
+    const aim = pitch || 0
+    muzzleForward.set(0, Math.sin(aim), Math.cos(aim)).transformDirection(actor.group.matrixWorld).normalize()
+    muzzleAxis.set(0, 0, actor.muzzleSign < 0 ? -1 : 1)
+    muzzleQuat.setFromUnitVectors(muzzleAxis, muzzleForward)
+    muzzleUp.set(0, 1, 0).applyQuaternion(muzzleQuat).projectOnPlane(muzzleForward)
+    muzzleHint.set(0, 1, 0).projectOnPlane(muzzleForward)
+    if (muzzleUp.lengthSq() > 1e-6 && muzzleHint.lengthSq() > 1e-6) {
+      rollQuat.setFromUnitVectors(muzzleUp.normalize(), muzzleHint.normalize())
+      muzzleQuat.premultiply(rollQuat)
+    }
+    parent.getWorldQuaternion(parentQuat)
+    mount.quaternion.copy(parentQuat.invert()).multiply(muzzleQuat)
+  }
+
   function poseActor(actor, pose, dt, now) {
     const speed = Math.hypot(pose.vx || 0, pose.vz || 0)
     const run = pose.alive ? Math.min(1, speed / 5.2) : 0
@@ -308,7 +332,12 @@ export function createView(canvas) {
     const aim = pose.pitch || 0
     if (actor.skinned && actor.anim) {
       actor.anim.update(pose, dt, now)
-      if (actor.gunMount) actor.gunMount.rotation.x = -aim * 0.45 + (actor.recoil || 0) * 0.35
+      if (actor.gunMount) {
+        if (!actor.gunRest) actor.gunRest = actor.gunMount.quaternion.clone()
+        const carry = -aim * 0.45 + (actor.recoil || 0) * 0.35
+        actor.gunMount.quaternion.copy(actor.gunRest)
+        if (carry) actor.gunMount.rotateX(carry)
+      }
     } else if (!actor.baked) {
       actor.legL.rotation.x = swing * 0.95 * run
       actor.legR.rotation.x = -swing * 0.95 * run
@@ -332,13 +361,27 @@ export function createView(canvas) {
       actor.body.rotation.set(0, 0, 0)
     }
     actor.group.position.set(pose.x, pose.y + (pose.alive || actor.skinned ? 0 : -0.25), pose.z)
-    actor.group.rotation.y = pose.yaw
+    actor.group.rotation.y = actor.skinned ? pose.yaw + Math.PI : pose.yaw
     actor.group.rotation.z = actor.skinned ? 0 : (pose.alive ? run * 0.04 : 1.15)
+    if (actor.skinned) actor.group.rotation.x = 0
+    if (actor.skinned && actor.gunMount && pose.alive !== false) pointMuzzle(actor, aim)
     const phase = pose.phased > 0
+    if (actor.skinMats) {
+      const fade = actor.phaseFade && phase ? 0.32 : 1
+      for (const mat of actor.skinMats) {
+        mat.transparent = fade < 1
+        mat.opacity = fade
+        mat.depthWrite = fade > 0.9
+      }
+    }
     actor.visorMat.emissiveIntensity = phase ? 2.6 : pose.firing ? 2 : 1.15
     actor.group.visible = pose.visible !== false
     const bob = pose.crouch || pose.sliding ? 0.28 : 0
     actor.body.position.y = -bob + Math.sin(now * 0.0024) * (run > 0.2 ? 0.01 : 0.018)
+    if (pose.menu) {
+      if (actor.shadow) actor.shadow.visible = false
+      return
+    }
     plantShadow(actor, pose)
   }
 
@@ -352,6 +395,7 @@ export function createView(canvas) {
     shadowOrigin.set(pose.x, pose.y + 1.1, pose.z)
     raycaster.set(shadowOrigin, shadowDown)
     raycaster.far = 8
+    if (!arenaRoot) return
     const hit = raycaster.intersectObject(arenaRoot, true)[0]
     const y = hit ? hit.point.y + 0.03 : Math.max(0.03, pose.y)
     shadow.position.set(pose.x, y, pose.z)
@@ -395,16 +439,19 @@ export function createView(canvas) {
     const now = frame.now || performance.now()
     const snap = frame.snap
     const playing = !!(snap && snap.phase && snap.phase !== 'lobby')
+    if (playing) ensureYard()
     const me = playing ? snap.players.find((p) => p.id === frame.selfId) : null
     const pred = frame.predicted
 
     if (!playing) {
       menuAngle += dt * 0.13
+      const stand = POINTS.B.y
+      const previewZ = 3.4
       const radius = 3.5
       const camX = Math.sin(menuAngle) * radius
-      const camZ = Math.cos(menuAngle) * radius + 2.35
-      camera.position.set(camX, 2.35, camZ)
-      camera.lookAt(0, 2.45, 2.4)
+      const camZ = Math.cos(menuAngle) * radius + previewZ
+      camera.position.set(camX, stand + 1.55, camZ)
+      camera.lookAt(0, stand + 1.25, previewZ)
       viewRoot.visible = false
       const char = frame.menuCharacter || 'vesper'
       if (!preview.actor || preview.id !== char) {
@@ -419,7 +466,7 @@ export function createView(canvas) {
       }
       preview.actor.group.visible = true
       poseActor(preview.actor, {
-        x: 0, y: 1.12, z: 2.45, yaw: Math.atan2(-camX, -(camZ - 2.45)) - 0.55, vx: 0, vz: 0, alive: true, visible: true, phased: 0, pitch: 0, menu: true,
+        x: 0, y: stand, z: previewZ, yaw: Math.atan2(camX, camZ - previewZ) + 0.62 - Math.PI, vx: 0, vz: 0, alive: true, visible: true, phased: 0, pitch: 0, menu: true,
       }, dt, now)
       for (const actor of actors.values()) {
         actor.group.visible = false
@@ -492,21 +539,21 @@ export function createView(canvas) {
         viewRoot.visible = false
       } else {
         camera.position.set(feet.x, feet.y + eye, feet.z)
-        camera.rotation.y = frame.look.yaw
-        camera.rotation.x = frame.look.pitch
-        camera.rotation.z = 0
+        camera.up.copy(UP)
+        camera.rotation.set(frame.look.pitch, frame.look.yaw, 0, 'YXZ')
         const spec = CHARS[me.character]
         setWeapon(me.character, (pred && pred.weaponId) || me.weapon, me.melee, meleeView > 0)
         viewRoot.visible = frame.engaged
         const speed = pred ? Math.hypot(pred.vel.x, pred.vel.z) : 0
         bob += dt * (3 + speed)
-        kick = Math.max(0, kick - dt * 8)
+        kick = Math.max(0, kick - dt * 9)
         viewRoot.position.set(
           0.04 + Math.cos(bob * 0.5) * 0.006,
-          -0.12 - (crouched ? 0.06 : 0) + Math.abs(Math.sin(bob)) * 0.01 * Math.min(1, speed / 5) - kick * 0.015,
-          -0.18 - kick * 0.04,
+          -0.12 - (crouched ? 0.06 : 0) + Math.abs(Math.sin(bob)) * 0.01 * Math.min(1, speed / 5),
+          -0.18 - Math.min(0.015, kick * 0.008),
         )
-        viewRoot.rotation.x = kick * 0.35
+        const recoil = frame.recoil || { pitch: 0, yaw: 0 }
+        viewRoot.rotation.set(recoil.pitch || 0, 0, (recoil.yaw || 0) * 0.5)
       }
 
       const ids = new Set((snap.shields || []).map((s) => s.id))
@@ -687,7 +734,19 @@ export function createView(canvas) {
       if (relic) relic.visible = false
       if (driftRing) driftRing.visible = false
     }
-    composer.render()
+    if (arenaRoot) arenaRoot.visible = playing
+    menuPad.visible = !playing
+    sun.castShadow = playing
+    if (!playing) {
+      renderer.render(scene, camera)
+      return
+    }
+    if (!matchPixels) {
+      matchPixels = true
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+      renderer.setSize(window.innerWidth, window.innerHeight)
+    }
+    renderer.render(scene, camera)
   }
 
   function syncWorld(snap, dt) {

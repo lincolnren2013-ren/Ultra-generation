@@ -7,18 +7,18 @@ import { buildWeapon } from './guns.js'
 
 const FILES = {
   run: '/motions/running.fbx',
-  turn: '/motions/running-to-turn.fbx',
-  strafe: '/motions/strafe.fbx',
   getup: '/motions/standing-up.fbx',
 }
 
 const loader = new FBXLoader()
 const loaded = {}
-for (const [key, url] of Object.entries(FILES)) {
+async function readMotion(url) {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`motion ${url} ${res.status}`)
-  loaded[key] = loader.parse(await res.arrayBuffer(), '')
+  return loader.parse(await res.arrayBuffer(), '')
 }
+loaded.run = await readMotion(FILES.run)
+loaded.getup = await readMotion(FILES.getup)
 
 const template = loaded.run
 template.traverse((obj) => {
@@ -68,8 +68,6 @@ function lockClip(clip) {
 
 const clips = {
   run: lockClip(loaded.run.animations[0]),
-  turn: lockClip(loaded.turn.animations[0]),
-  strafe: lockClip(loaded.strafe.animations[0]),
   getup: lockClip(loaded.getup.animations[0]),
 }
 
@@ -110,17 +108,12 @@ function parentToBone(mesh, bone, worldPos, worldQuat) {
   bone.add(mesh)
 }
 
-function metal(color, roughness = 0.34) {
-  return new THREE.MeshStandardMaterial({
-    color, metalness: 0.74, roughness, envMapIntensity: 1.25,
-  })
-}
-
 function peg(bone, size, mat, offset, rot) {
   if (!bone) return null
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat)
   mesh.castShadow = true
   mesh.receiveShadow = true
+  mesh.frustumCulled = false
   const world = new THREE.Vector3()
   bone.getWorldPosition(world)
   world.add(offset)
@@ -130,20 +123,88 @@ function peg(bone, size, mat, offset, rot) {
   return mesh
 }
 
-function teamTone(team) {
-  return team === 1
-    ? { suit: '#e23d86', visor: '#ff7ec8' }
-    : { suit: '#1aa8c4', visor: '#7af6ff' }
-}
-
-function paintSuit(mesh, spec, team) {
-  const color = new THREE.Color(teamTone(team).suit)
-  mesh.material = new THREE.MeshStandardMaterial({
-    color, roughness: 0.48, metalness: 0.22, envMapIntensity: 1.1,
-  })
+function skinLimb(rig, fromName, toName, thick, mat) {
+  const from = rig.getObjectByName(fromName)
+  const to = rig.getObjectByName(toName)
+  if (!from || !to) return null
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  from.getWorldPosition(a)
+  to.getWorldPosition(b)
+  const dir = b.clone().sub(a)
+  const len = dir.length()
+  if (len < 1) return null
+  dir.multiplyScalar(1 / len)
+  const mid = a.clone().lerp(b, 0.5)
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(thick, len * 0.82, thick), mat)
   mesh.castShadow = true
   mesh.receiveShadow = true
   mesh.frustumCulled = false
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir)
+  parentToBone(mesh, from, mid, q)
+  return mesh
+}
+
+function teamTone(team, spec) {
+  const skin = new THREE.Color(team === 1 ? '#d08a72' : '#e7b594')
+  if (spec?.color) skin.lerp(new THREE.Color(spec.color), 0.16)
+  return {
+    skin,
+    suit: team === 1 ? '#e23d86' : '#1aa8c4',
+    visor: team === 1 ? '#ff7ec8' : '#7af6ff',
+  }
+}
+
+const LOOKS = {
+  vesper: { mesh: 'vesper', role: 'skirmish' },
+  quill: { mesh: 'vesper', role: 'skirmish' },
+  gaff: { mesh: 'gaff', role: 'hook' },
+  sable: { mesh: 'sable', role: 'warden' },
+  holt: { mesh: 'sable', role: 'warden' },
+  nyx: { mesh: 'nyx', role: 'nyx' },
+}
+
+function paintSuit(mesh, spec, team, role) {
+  const tone = teamTone(team, spec)
+  const color = new THREE.Color(tone.suit)
+  if (role === 'skirmish') color.lerp(new THREE.Color('#f3efe4'), 0.62)
+  else if (role === 'hook') color.multiplyScalar(0.58)
+  else if (role === 'warden') color.multiplyScalar(0.34)
+  else color.lerp(new THREE.Color('#24143c'), 0.78)
+  const material = new THREE.MeshStandardMaterial({
+    color,
+    roughness: role === 'warden' ? 0.86 : 0.64,
+    metalness: 0.04,
+    emissive: color.clone(),
+    emissiveIntensity: role === 'skirmish' ? 0.14 : 0.05,
+    envMapIntensity: 0.45,
+    side: THREE.DoubleSide,
+  })
+  mesh.material = material
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  mesh.frustumCulled = false
+  return material
+}
+
+function pieceKind(name) {
+  const n = (name || '').toLowerCase()
+  if (n.includes('visor')) return 'visor'
+  if (n.includes('coat')) return 'coat'
+  if (n.includes('thorn')) return 'thorn'
+  if (n.includes('ember')) return 'ember'
+  if (n.includes('accent')) return 'accent'
+  if (n.includes('armor')) return 'armor'
+  if (n.includes('dark')) return 'dark'
+  return 'other'
+}
+
+function keepPiece(role, kind) {
+  if (kind === 'visor') return true
+  if (role === 'skirmish') return kind === 'accent'
+  if (role === 'hook') return kind === 'armor' || kind === 'accent' || kind === 'thorn'
+  if (role === 'warden') return kind === 'armor' || kind === 'dark' || kind === 'accent' || kind === 'ember'
+  return kind === 'coat' || kind === 'accent'
 }
 
 function bakeKit(src) {
@@ -163,17 +224,17 @@ function bakeKit(src) {
     const count = index ? index.count : pos.count
     for (let i = 0; i < count; i++) ids.push(index ? index.getX(i) : i)
     const mat = (Array.isArray(obj.material) ? obj.material[0] : obj.material).clone()
-    const name = (mat.name || '').toLowerCase()
+    const kind = pieceKind(mat.name)
     mat.envMapIntensity = 1.25
-    if (name.includes('visor')) {
+    if (kind === 'visor') {
       mat.emissive = mat.color.clone()
       mat.emissiveIntensity = 0.8
       mat.roughness = 0.14
-    } else if (name.includes('armor') || name.includes('dark')) {
+    } else if (kind === 'armor' || kind === 'dark') {
       mat.metalness = Math.max(mat.metalness || 0, 0.6)
       mat.roughness = Math.min(mat.roughness ?? 0.45, 0.36)
     }
-    pieces.push({ arr, ids, mat, visor: name.includes('visor') })
+    pieces.push({ arr, ids, mat, kind })
   })
   return pieces
 }
@@ -209,25 +270,47 @@ function pieceMesh(piece, fit, pred) {
   return geo
 }
 
-function attachKit(rig, character, team) {
-  const src = cloneMesh(`fighter-${character}`)
+function stylePiece(piece, role, tone) {
+  const mat = piece.mat
+  if (piece.kind === 'visor') {
+    const color = role === 'nyx' ? '#c9a6ff' : tone.visor
+    mat.color = new THREE.Color(color)
+    mat.emissive = new THREE.Color(color)
+    mat.emissiveIntensity = role === 'nyx' ? 2.2 : 2.4
+    mat.roughness = 0.12
+    return
+  }
+  if (role === 'warden' && (piece.kind === 'armor' || piece.kind === 'dark')) {
+    mat.color.multiplyScalar(0.5)
+    mat.metalness = 0.74
+    mat.roughness = 0.3
+  } else if (role === 'hook' && piece.kind === 'accent') {
+    mat.metalness = 0.7
+    mat.roughness = 0.28
+    mat.color.lerp(new THREE.Color(tone.suit), 0.25)
+  } else if (role === 'nyx' && piece.kind === 'coat') {
+    mat.color.set('#3a2468')
+    mat.emissive = new THREE.Color('#6a48c8')
+    mat.emissiveIntensity = 0.4
+    mat.roughness = 0.72
+  } else if (piece.kind === 'accent' || piece.kind === 'ember') {
+    mat.emissive = mat.color.clone()
+    mat.emissiveIntensity = role === 'skirmish' ? 0.45 : 0.22
+  } else {
+    mat.color.lerp(new THREE.Color(tone.suit), 0.28)
+  }
+}
+
+function attachKit(rig, meshId, team, role) {
+  const src = cloneMesh(`fighter-${meshId}`)
   if (!src) return null
-  const pieces = bakeKit(src)
+  const pieces = bakeKit(src).filter((piece) => keepPiece(role, piece.kind))
   if (!pieces.length) return null
   const tone = teamTone(team)
-  for (const piece of pieces) {
-    if (piece.visor) {
-      piece.mat.color = new THREE.Color(tone.visor)
-      piece.mat.emissive = new THREE.Color(tone.visor)
-      piece.mat.emissiveIntensity = 2.4
-      piece.mat.roughness = 0.12
-    } else {
-      piece.mat.color = new THREE.Color(tone.suit).lerp(piece.mat.color, 0.35)
-    }
-  }
+  for (const piece of pieces) stylePiece(piece, role, tone)
   rig.updateWorldMatrix(true, true)
-  const hips = rig.getObjectByName('mixamorigHips')
   const headBone = rig.getObjectByName('mixamorigHead')
+  const hips = rig.getObjectByName('mixamorigHips')
   const headPos = new THREE.Vector3()
   headBone.getWorldPosition(headPos)
   let maxY = 1
@@ -236,45 +319,39 @@ function attachKit(rig, character, team) {
   }
   const fit = (headPos.y + 16) / maxY
   let visor = null
-  const mount = (piece, bone, pred, head) => {
-    const geo = pieceMesh(piece, fit, pred)
-    if (!geo || !bone) return
+  const mats = []
+  for (const piece of pieces) {
+    const geo = pieceMesh(piece, fit, () => true)
+    const bone = piece.kind === 'visor' ? headBone : hips
+    if (!geo || !bone) continue
     bone.updateWorldMatrix(true, false)
     geo.applyMatrix4(new THREE.Matrix4().copy(bone.matrixWorld).invert())
-    let mat = piece.mat
-    const name = (mat.name || '').toLowerCase()
-    if (head && (piece.visor || name.includes('dark') || name.includes('visor'))) {
-      mat = mat.clone()
-      mat.color = new THREE.Color(tone.visor)
-      mat.emissive = new THREE.Color(tone.visor)
-      mat.emissiveIntensity = piece.visor ? 2.4 : 1.35
-      mat.roughness = 0.16
-    }
+    const mat = piece.mat.clone()
     const mesh = new THREE.Mesh(geo, mat)
     mesh.castShadow = true
     mesh.receiveShadow = true
+    mesh.frustumCulled = false
     bone.add(mesh)
-    if (piece.visor || (head && name.includes('visor'))) visor = mat
+    mats.push(mat)
+    if (piece.kind === 'visor') visor = mat
   }
-  for (const piece of pieces) {
-    mount(piece, hips, (p) => p.y > headPos.y - 8 && Math.abs(p.x) < 28 && Math.abs(p.z) < 28, true)
-    mount(piece, hips, (p) => p.y < headPos.y - 18 && p.y > headPos.y - 62 && Math.abs(p.x) < 24 && Math.abs(p.z) < 20, false)
-  }
-  return visor
+  return { visor, mats }
 }
 
 function dress(rig, character, spec, team) {
+  const look = LOOKS[character] || LOOKS.vesper
   const surface = rig.getObjectByName('Beta_Surface')
   rig.traverse((obj) => {
     if (obj.isMesh && /joint/i.test(obj.name)) obj.visible = false
   })
+  let suitMat = null
   if (surface) {
-    paintSuit(surface, spec, team)
+    suitMat = paintSuit(surface, spec, team, look.role)
     surface.visible = true
   }
-  const kitVisor = attachKit(rig, character, team)
-  const tone = teamTone(team)
-  const headBone = rig.getObjectByName('mixamorigHead')
+  const kit = attachKit(rig, look.mesh, team, look.role)
+  const tone = teamTone(team, spec)
+  const head = rig.getObjectByName('mixamorigHead')
   const face = new THREE.MeshStandardMaterial({
     color: tone.visor,
     emissive: new THREE.Color(tone.visor),
@@ -282,41 +359,41 @@ function dress(rig, character, spec, team) {
     metalness: 0.12,
     roughness: 0.16,
   })
-  peg(headBone, [18, 6, 1.4], face, new THREE.Vector3(0, 2, -10))
-  if (kitVisor) return face
-
-  const tone2 = tone
-  const plate = metal(new THREE.Color(tone2.suit).lerp(new THREE.Color('#d7dde4'), 0.28), 0.32)
-  const dark = metal('#232830', 0.48)
-  const accent = new THREE.MeshStandardMaterial({
-    color: tone.visor, emissive: new THREE.Color(tone.visor), emissiveIntensity: 0.55,
-    metalness: 0.4, roughness: 0.34, envMapIntensity: 1.15,
+  if (!kit?.visor) peg(head, [14, 3.2, 1.2], face, new THREE.Vector3(0, 3, -10))
+  const core = new THREE.MeshStandardMaterial({
+    color: tone.skin,
+    roughness: 0.72,
+    metalness: 0.02,
+    emissive: tone.skin.clone(),
+    emissiveIntensity: 0.18,
+    side: THREE.DoubleSide,
   })
-  const visorMat = new THREE.MeshStandardMaterial({
-    color: '#10161c', emissive: new THREE.Color(tone.visor), emissiveIntensity: 1.2,
-    metalness: 0.2, roughness: 0.18, envMapIntensity: 1.2,
-  })
-  const head = rig.getObjectByName('mixamorigHead')
-  const spine = rig.getObjectByName('mixamorigSpine2') || rig.getObjectByName('mixamorigSpine1')
-  const lShoulder = rig.getObjectByName('mixamorigLeftShoulder')
-  const rShoulder = rig.getObjectByName('mixamorigRightShoulder')
-  peg(head, [17, 15, 18], dark, new THREE.Vector3(0, 5, -1))
-  peg(head, [14, 4, 3], visorMat, new THREE.Vector3(0, 3, -9))
-  peg(spine, [30, 26, 12], plate, new THREE.Vector3(0, -2, -5))
-  peg(spine, [20, 16, 10], dark, new THREE.Vector3(0, -16, -2))
-  peg(lShoulder, [14, 8, 14], plate, new THREE.Vector3(0, 2, 0))
-  peg(rig.getObjectByName('mixamorigRightShoulder'), [14, 8, 14], plate, new THREE.Vector3(0, 2, 0))
+  if (!surface) {
+    const spine = rig.getObjectByName('mixamorigSpine')
+    const spine1 = rig.getObjectByName('mixamorigSpine1')
+    peg(spine, [20, 14, 9], core, new THREE.Vector3(0, -6, -5))
+    peg(spine1, [18, 12, 8], core, new THREE.Vector3(0, -2, -4))
+    skinLimb(rig, 'mixamorigHips', 'mixamorigSpine', 14, core)
+    skinLimb(rig, 'mixamorigNeck', 'mixamorigHead', 8, core)
+    for (const side of ['Left', 'Right']) {
+      skinLimb(rig, `mixamorig${side}Arm`, `mixamorig${side}ForeArm`, 7, core)
+      skinLimb(rig, `mixamorig${side}ForeArm`, `mixamorig${side}Hand`, 6, core)
+      skinLimb(rig, `mixamorig${side}UpLeg`, `mixamorig${side}Leg`, 9, core)
+      skinLimb(rig, `mixamorig${side}Leg`, `mixamorig${side}Foot`, 6, core)
+    }
+  }
   if (character === 'quill') {
+    const accent = new THREE.MeshStandardMaterial({
+      color: tone.visor, emissive: new THREE.Color(tone.visor), emissiveIntensity: 0.55,
+      metalness: 0.4, roughness: 0.34, envMapIntensity: 1.15,
+    })
     peg(head, [2.2, 30, 8], accent, new THREE.Vector3(6, 14, 0), [0.1, 0, -0.15])
     peg(head, [2.2, 30, 8], accent, new THREE.Vector3(-6, 14, 0), [0.1, 0, 0.15])
-    peg(spine, [2.2, 34, 6], plate, new THREE.Vector3(6, 0, 8), [0.4, 0, 0])
-    peg(spine, [2.2, 34, 6], plate, new THREE.Vector3(-6, 0, 8), [0.4, 0, 0])
-  } else {
-    peg(spine, [32, 26, 8], plate, new THREE.Vector3(0, -2, -6))
-    peg(rig.getObjectByName('mixamorigLeftUpLeg'), [12, 18, 10], dark, new THREE.Vector3(0, -12, -2))
-    peg(rig.getObjectByName('mixamorigRightUpLeg'), [12, 18, 10], dark, new THREE.Vector3(0, -12, -2))
   }
-  return visorMat
+  const mats = []
+  if (suitMat) mats.push(suitMat)
+  if (kit?.mats) mats.push(...kit.mats)
+  return { visor: kit?.visor || face, mats }
 }
 
 function alignMuzzle(muzzleAxis, direction) {
@@ -347,7 +424,6 @@ function makeAnim(rig) {
   }
   actions.getup.timeScale = 1.7
   const hips = rig.getObjectByName('mixamorigHips')
-  const spine = rig.getObjectByName('mixamorigSpine')
   return {
     mixer,
     actions,
@@ -360,52 +436,38 @@ function makeAnim(rig) {
     restX: hips.position.x,
     restZ: hips.position.z,
     hips,
-    spine,
     fade(name, dur) {
       if (this.current === name) return
       const next = actions[name]
-      next.reset()
+      if (!next) return
       next.enabled = true
+      next.paused = false
       next.setEffectiveWeight(1)
+      if (!next.isRunning()) {
+        next.reset()
+        next.play()
+      }
       next.fadeIn(dur)
-      next.play()
-      if (this.current) actions[this.current].fadeOut(dur)
+      if (this.current && actions[this.current]) actions[this.current].fadeOut(dur)
       this.current = name
+      this.hold = 0.28
     },
     pick(pose, dt) {
       const speed = Math.hypot(pose.vx || 0, pose.vz || 0)
-      if (!this.aimed) {
-        this.aimed = true
-        this.lastYaw = pose.yaw || 0
-        return speed < 0.45 ? 'idle' : 'run'
-      }
-      let dy = (pose.yaw || 0) - this.lastYaw
-      while (dy > Math.PI) dy -= Math.PI * 2
-      while (dy < -Math.PI) dy += Math.PI * 2
-      const yawRate = dy / Math.max(dt, 0.001)
-      this.lastYaw = pose.yaw || 0
-      if (speed < 0.45) return 'idle'
-      const fx = -Math.sin(pose.yaw || 0)
-      const fz = -Math.cos(pose.yaw || 0)
-      const forward = (pose.vx || 0) * fx + (pose.vz || 0) * fz
-      const lateral = (pose.vx || 0) * fz - (pose.vz || 0) * fx
-      if (Math.abs(yawRate) > 2.1 && speed > 1.1) return 'turn'
-      if (Math.abs(lateral) > Math.abs(forward) * 1.05 && speed > 0.75) return 'strafe'
-      return 'run'
+      this.hold = Math.max(0, (this.hold || 0) - dt)
+      const want = speed > 0.85 ? 'run' : speed < 0.3 ? 'idle' : (this.current === 'run' || this.current === 'idle' ? this.current : 'idle')
+      if (want !== this.current && this.hold > 0 && (this.current === 'idle' || this.current === 'run')) return this.current
+      return want
     },
     lock() {
       this.hips.position.x = this.restX
       this.hips.position.z = this.restZ
     },
-    breathe(now) {
-      if (!this.spine) return
-      this.spine.rotation.x += Math.sin(now * 0.0022) * 0.035
-    },
-    presentArms() {
+    readyRifle() {
       const arm = rig.getObjectByName('mixamorigRightArm')
       const fore = rig.getObjectByName('mixamorigRightForeArm')
-      if (arm) arm.rotation.x -= 1.15
-      if (fore) fore.rotation.x -= 0.45
+      if (arm) arm.rotation.set(0.5, 0, -1.2)
+      if (fore) fore.rotation.set(-0.2, 0, -0.6)
     },
     beginRise() {
       const up = actions.getup
@@ -422,21 +484,10 @@ function makeAnim(rig) {
     },
     locomote(pose, dt, now) {
       const next = this.pick(pose, dt)
-      if (next === 'strafe') actions.strafe.timeScale = ((pose.vx || 0) * Math.cos(pose.yaw || 0) >= 0) ? 1 : -1
-      if (next === 'turn') {
-        actions.turn.timeScale = 1.15
-        if (this.current === 'turn' && actions.turn.time >= clips.turn.duration - 0.06) {
-          actions.turn.reset()
-          actions.turn.timeScale = 1.15
-          actions.turn.play()
-        }
-      }
       if (next === 'run') actions.run.timeScale = 1.05
-      this.fade(next, 0.16)
+      this.fade(next, 0.18)
       this.mixer.update(dt)
       this.lock()
-      if (this.current === 'idle') this.breathe(now)
-      this.presentArms()
     },
     update(pose, dt, now) {
       if (pose.menu) {
@@ -446,8 +497,7 @@ function makeAnim(rig) {
         this.fade('idle', 0.2)
         this.mixer.update(dt)
         this.lock()
-        this.breathe(now)
-        this.presentArms()
+        this.readyRifle()
         return
       }
       if (!pose.alive) {
@@ -480,13 +530,14 @@ function makeAnim(rig) {
       this.wasAlive = true
       actions.getup.paused = false
       this.locomote(pose, dt, now)
+      this.readyRifle()
     },
   }
 }
 
 const FIT = {
-  quill: [0.0088, 0.0114, 0.0088],
-  holt: [0.0122, 0.0106, 0.0122],
+  quill: 0.0096,
+  holt: 0.0112,
 }
 
 export function createRig(character, team) {
@@ -496,7 +547,7 @@ export function createRig(character, team) {
     if (obj.isMesh) obj.frustumCulled = false
   })
   rig.updateWorldMatrix(true, true)
-  const visorMat = dress(rig, character, spec, team)
+  const dressed = dress(rig, character, spec, team)
 
   const hand = rig.getObjectByName('mixamorigRightHand')
   const finger = hand.children.find((c) => c.isBone && /Middle1|Index1/.test(c.name)) || hand.children.find((c) => c.isBone)
@@ -522,10 +573,12 @@ export function createRig(character, team) {
   gunMount.add(gun.group)
 
   const holder = new THREE.Group()
-  const fit = FIT[character] || [0.01, 0.01, 0.01]
-  holder.scale.set(fit[0], fit[1], fit[2])
+  holder.scale.setScalar(FIT[character] || 0.01)
   holder.add(rig)
   const anim = makeAnim(rig)
   const crown = character === 'quill' ? 2.28 : character === 'nyx' ? 2.16 : character === 'holt' ? 2.08 : 1.98
-  return { holder, anim, gunMount, visorMat, crown, muzzleSign: gun.gltf ? 1 : -1 }
+  return {
+    holder, anim, gunMount, visorMat: dressed.visor, skinMats: dressed.mats,
+    phaseFade: character === 'nyx', crown, muzzleSign: gun.gltf ? 1 : -1,
+  }
 }

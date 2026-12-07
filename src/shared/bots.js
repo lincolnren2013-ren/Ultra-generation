@@ -1,4 +1,4 @@
-import { CHARS, POINTS, WAYPOINTS, blankInput } from './defs.js'
+import { CHARS, MAP_SCALE, POINTS, WAYPOINTS, blankInput } from './defs.js'
 import { approachAngle, difficulty, eyeHeight, losClear, nearestNode, shortestPath, weaponOf, yawTo } from './sim.js'
 
 function wrap(a) {
@@ -68,6 +68,11 @@ export function thinkBot(match, bot, dt) {
   if (diff.stack && match.mode !== 'tdm' && match.mode !== 'gungame') {
     if (!enemy || enemy.dist > 6.5) wantFight = false
   }
+  if (match.mode === 'koth' || match.mode === 'drift' || match.mode === 'dom') {
+    wantFight = !!(enemy && enemy.dist < 6.5)
+  } else if (match.mode === 'tdm' || match.mode === 'gungame') {
+    wantFight = !!enemy
+  }
   if (match.mode === 'hunt' && match.hunt === bot.id) wantFight = !!(enemy && enemy.dist < 6)
   if (match.mode === 'hunt' && match.hunt && match.hunt !== bot.id) {
     const mark = match.players.get(match.hunt)
@@ -111,8 +116,9 @@ export function thinkBot(match, bot, dt) {
     if (enemy.dist > prefer + 2.5) cmd.forward = 1
     else if (enemy.dist < Math.max(3.2, prefer - 4)) cmd.forward = bot.character === 'nyx' || bot.character === 'sable' ? -0.85 : 0.15
     else cmd.forward = 0.2
-    cmd.strafe = ai.strafe
-    const aligned = Math.abs(wrap(cmd.yaw - targetYaw)) < 0.08 && Math.abs(cmd.pitch - targetPitch) < 0.1
+    cmd.strafe = ai.strafe * 0.4
+    const slack = 0.25 + diff.aim
+    const aligned = Math.abs(wrap(cmd.yaw - targetYaw)) < slack && Math.abs(cmd.pitch - targetPitch) < slack
     if (ai.react <= 0 && aligned && enemy.dist < weapon.range * 0.95) cmd.fire = true
     if (enemy.dist < melee.range * 0.9 && ai.meleeArm <= 0) {
       cmd.melee = true
@@ -127,8 +133,9 @@ export function thinkBot(match, bot, dt) {
       ai.slideArm = 2.5
     } else if (bot.sliding) cmd.slide = true
     if (enemy && enemy.dist < weapon.range && ai.react <= 0) {
-      const aligned = Math.abs(wrap(cmd.yaw - targetYaw)) < 0.1
-      if (aligned && Math.random() < diff.aggro) cmd.fire = true
+      const slack = 0.25 + diff.aim
+      const aligned = Math.abs(wrap(cmd.yaw - targetYaw)) < slack && Math.abs(cmd.pitch - targetPitch) < slack
+      if (aligned) cmd.fire = true
     }
   }
 
@@ -298,7 +305,37 @@ function objectiveGoal(match, bot) {
     return { x: match.relic.x, y: 0, z: match.relic.z, kind: 'obj' }
   }
   if (match.mode === 'drift' && match.drift) return { x: match.drift.x, y: 0, z: match.drift.z, kind: 'obj' }
-  if (match.mode === 'koth') return { x: 0, y: 1.12, z: 2.45, kind: 'obj' }
+  if (match.mode === 'koth') {
+    const pt = POINTS.B
+    const ringIn = 1.7 * MAP_SCALE
+    const ringOut = 3.4 * MAP_SCALE
+    const ringHold = 3.2 * MAP_SCALE
+    let ax = bot.team === 0 ? -2.6 * MAP_SCALE : 2.6 * MAP_SCALE
+    let az = 0
+    let best = null
+    let bestD = 1e9
+    for (const other of match.players.values()) {
+      if (other.id === bot.id || !other.alive || other.team === bot.team) continue
+      const d = distXZ(bot.pos, other.pos)
+      if (d < bestD) {
+        bestD = d
+        best = other
+      }
+    }
+    if (best) {
+      ax = best.pos.x
+      az = best.pos.z
+      const h = Math.hypot(ax - pt.x, az - pt.z) || 0.001
+      if (h < ringIn) {
+        ax = pt.x + ((ax - pt.x) / h) * ringIn
+        az = pt.z + ((az - pt.z) / h) * ringIn
+      } else if (h > ringOut) {
+        ax = pt.x + ((ax - pt.x) / h) * ringHold
+        az = pt.z + ((az - pt.z) / h) * ringHold
+      }
+    }
+    return { x: ax, y: pt.y || 0, z: az, kind: 'obj' }
+  }
   let best = null
   let bestD = 1e9
   const ids = Object.keys(match.points)
