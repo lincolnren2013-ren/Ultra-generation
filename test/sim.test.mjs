@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CHAR_ORDER, CHARS, DT, LINKS, SPAWNS, WAYPOINTS, WEAPONS } from '../src/shared/defs.js'
+import { CHAR_ORDER, CHARS, DT, LINKS, POINTS, SPAWNS, WAYPOINTS, WEAPONS } from '../src/shared/defs.js'
 import { thinkBot } from '../src/shared/bots.js'
 import {
   createMatch, difficulty, lookDir, overlapsMap, shortestPath, spawnFighter, stepMatch, yawTo,
@@ -60,7 +60,7 @@ test('stairs carry a runner onto the hill', () => {
   const match = play()
   const p = spawnFighter(match, { id: 'p', name: 'P', team: 0, character: 'sable' })
   p._match = match
-  p.pos = { x: 8.4, y: 0, z: 0 }
+  p.pos = { x: 15, y: 0, z: 0 }
   p.yaw = yawTo(-1, 0)
   let maxY = 0
   for (let i = 0; i < 100; i++) {
@@ -78,23 +78,31 @@ test('stairs carry a runner onto the hill', () => {
 test('the hill scores for the team standing on it and pauses when contested', () => {
   const match = play('koth')
   const a = spawnFighter(match, { id: 'a', name: 'A', team: 0, character: 'vesper' })
-  a.pos = { x: 0.2, y: 1.12, z: 2.35 }
+  a.pos = { x: 4.2, y: POINTS.B.y, z: 2.6 }
   a.invuln = 0
   a._match = match
   hold(a, { yaw: 0 }, 60)
-  assert.ok(match.score[0] > 0.6 && match.score[0] < 2.2, `hill tickets ${match.score[0]}`)
+  assert.equal(match.points.B.owner, -1)
+  assert.ok(match.score[0] < 0.05, `tickets before capture ${match.score[0]}`)
+  hold(a, { yaw: 0 }, 240)
+  assert.equal(match.points.B.owner, 0)
+  const owned = match.score[0]
+  hold(a, { yaw: 0 }, 60)
+  assert.ok(match.score[0] > owned + 0.6, `hill tickets ${match.score[0]}`)
   const b = spawnFighter(match, { id: 'b', name: 'B', team: 1, character: 'gaff' })
-  b.pos = { x: -0.4, y: 1.12, z: 2.15 }
+  b.pos = { x: 3.4, y: POINTS.B.y, z: 2.2 }
   b.invuln = 0
   const before = match.score[0]
+  const cap = match.points.B.cap
   hold(a, { yaw: 0 }, 40)
-  assert.ok(match.score[0] - before < 0.2, 'contested hill should not tick')
+  assert.ok(match.score[0] - before < 0.05, 'contested hill should not tick')
+  assert.equal(match.points.B.cap, cap)
 })
 
 test('domination capture takes time and then scores', () => {
   const match = play('dom')
   const a = spawnFighter(match, { id: 'a', name: 'A', team: 0, character: 'sable' })
-  a.pos = { x: -11, y: 0, z: -9.55 }
+  a.pos = { x: POINTS.A.x, y: POINTS.A.y, z: POINTS.A.z }
   a.invuln = 0
   a._match = match
   hold(a, {}, 30)
@@ -118,7 +126,7 @@ test('blink and grapple move their kits differently', () => {
   assert.ok(v.pos.x - x0 > 4, `blink dx ${v.pos.x - x0}`)
 
   const g = spawnFighter(match, { id: 'g', name: 'G', team: 1, character: 'gaff' })
-  g.pos = { x: -12.2, y: 0, z: 0 }
+  g.pos = { x: -16, y: 0, z: 0 }
   g.invuln = 0
   g.yaw = yawTo(1, 0)
   g.pitch = 0.05
@@ -138,8 +146,8 @@ test('no weapon, melee, or super hit one-shots any full health kit', () => {
       const def = spawnFighter(match, { id: 'def', name: 'Def', team: 1, character: defId })
       atk.invuln = 0
       def.invuln = 0
-      atk.pos = { x: 0, y: 1.12, z: 1.9 }
-      def.pos = { x: 0, y: 1.12, z: 3.35 }
+      atk.pos = { x: 0, y: 0, z: 16 }
+      def.pos = { x: 0, y: 0, z: 17.45 }
       const dx = def.pos.x - atk.pos.x
       const dz = def.pos.z - atk.pos.z
       atk.yaw = yawTo(dx, dz)
@@ -231,8 +239,8 @@ test('shields stop enemy rounds and ignore the owner', () => {
   const e = spawnFighter(match, { id: 'e', name: 'E', team: 1, character: 'nyx' })
   s.invuln = 0
   e.invuln = 0
-  s.pos = { x: -2, y: 0, z: 10 }
-  e.pos = { x: 5, y: 0, z: 10 }
+  s.pos = { x: -2, y: 0, z: 18 }
+  e.pos = { x: 5, y: 0, z: 18 }
   s.yaw = yawTo(1, 0)
   s._match = match
   hold(s, { ability: true, yaw: s.yaw }, 1)
@@ -250,8 +258,8 @@ function placeDuel(match, mode) {
   const b = spawnFighter(match, { id: 'b', name: 'B', team: 1, character: 'nyx' })
   a.invuln = 0
   b.invuln = 0
-  a.pos = { x: -2, y: 0, z: 10 }
-  b.pos = { x: 1.2, y: 0, z: 10 }
+  a.pos = { x: -2, y: 0, z: 18 }
+  b.pos = { x: 1.2, y: 0, z: 18 }
   b.hp = 8
   const dx = b.pos.x - a.pos.x
   const dz = b.pos.z - a.pos.z
@@ -315,9 +323,9 @@ test('secret goals stay, break, and pay out activities', () => {
   match.time = 34
   const c = spawnFighter(match, { id: 'c', name: 'C', team: 1, character: 'sable' })
   c.invuln = 0
-  c.pos = { x: 1.2, y: 0, z: 10 }
+  c.pos = { x: 1.2, y: 0, z: 18 }
   c.hp = 8
-  a.pos = { x: -2, y: 0, z: 10 }
+  a.pos = { x: -2, y: 0, z: 18 }
   a.super = 0
   a.mag = 8
   a.fireCd = 0
@@ -486,8 +494,8 @@ test('primary and secret body time to kill stays in band', () => {
   atk.mag = 6
   atk._match = match
   function blast(dist) {
-    atk.pos = { x: -2, y: 0, z: 10 }
-    def.pos = { x: -2, y: 0, z: 10 - dist }
+    atk.pos = { x: -2, y: 0, z: 22 }
+    def.pos = { x: -2, y: 0, z: 22 - dist }
     def.hp = 140
     def.shield = 0
     def.alive = true
@@ -509,7 +517,7 @@ test('enemy bots walk the hill and shoot a visible player', () => {
   const match = play('koth')
   const you = spawnFighter(match, { id: 'you', name: 'You', team: 0, character: 'vesper' })
   you.invuln = 0
-  you.pos = { x: 2.5, y: 1.12, z: 1.4 }
+  you.pos = { x: POINTS.B.x + 4.2, y: POINTS.B.y, z: POINTS.B.z + 2.4 }
   you._match = match
   const foes = [0, 1].map((n) => spawnFighter(match, {
     id: `e${n}`,

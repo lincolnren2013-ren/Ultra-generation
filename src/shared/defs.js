@@ -6,7 +6,8 @@ export const HEIGHT = 1.72
 export const CROUCH_H = 1.06
 export const EYE = 1.56
 export const CROUCH_EYE = 0.9
-export const STEP = 0.48
+export const MAP_SCALE = 1.8
+export const STEP = 0.48 * MAP_SCALE
 export const GRAVITY = 20.5
 export const JUMP_V = 7.05
 export const TEAM_SIZE = 2
@@ -392,6 +393,7 @@ export const MODES = {
     goal: 150,
     time: 180,
     rate: 1.05,
+    capTime: 5,
     points: ['B'],
   },
   dom: {
@@ -578,6 +580,45 @@ export const WAYPOINTS = [
   { id: 'bs1', x: 16.35, z: -0.72, y: 0 },
   { id: 'bs2', x: 16.35, z: 0.72, y: 0 },
 ]
+
+for (const b of BOXES) {
+  b.minX *= MAP_SCALE
+  b.minY *= MAP_SCALE
+  b.minZ *= MAP_SCALE
+  b.maxX *= MAP_SCALE
+  b.maxY *= MAP_SCALE
+  b.maxZ *= MAP_SCALE
+}
+for (const pt of Object.values(POINTS)) {
+  pt.x *= MAP_SCALE
+  pt.y *= MAP_SCALE
+  pt.z *= MAP_SCALE
+  pt.r *= MAP_SCALE
+  if (pt.yTol != null) pt.yTol *= MAP_SCALE
+  if (pt.yMin != null) pt.yMin *= MAP_SCALE
+}
+for (const pad of PIXEL_PADS) {
+  pad.x *= MAP_SCALE
+  pad.y *= MAP_SCALE
+  pad.z *= MAP_SCALE
+}
+for (const pad of ARMORY) {
+  pad.x *= MAP_SCALE
+  pad.y *= MAP_SCALE
+  pad.z *= MAP_SCALE
+}
+for (const team of SPAWNS) {
+  for (const s of team) {
+    s.x *= MAP_SCALE
+    s.y *= MAP_SCALE
+    s.z *= MAP_SCALE
+  }
+}
+for (const w of WAYPOINTS) {
+  w.x *= MAP_SCALE
+  w.y *= MAP_SCALE
+  w.z *= MAP_SCALE
+}
 
 export const LINKS = [
   ['as1', 'dw'], ['as2', 'dw'], ['dw', 'ad'],

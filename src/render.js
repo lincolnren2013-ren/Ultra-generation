@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { CHARS, PIXELS } from './shared/defs.js'
+import { CHARS, PIXELS, POINTS } from './shared/defs.js'
 import { buildActor, buildArena, buildEnvironment, buildMelee, buildViewArm, buildWeapon, environmentScene, padMesh, relicMesh, textSprite } from './look.js'
 
 const UP = new THREE.Vector3(0, 1, 0)
@@ -293,6 +293,23 @@ export function createView(canvas) {
     return actor
   }
 
+  const muzzleAxis = new THREE.Vector3()
+  const muzzleForward = new THREE.Vector3()
+  const muzzleQuat = new THREE.Quaternion()
+  const parentQuat = new THREE.Quaternion()
+  function pointMuzzle(actor) {
+    const mount = actor.gunMount
+    const parent = mount.parent
+    if (!parent) return
+    actor.group.updateWorldMatrix(true, false)
+    parent.updateWorldMatrix(true, false)
+    muzzleAxis.set(0, 0, actor.muzzleSign < 0 ? -1 : 1)
+    muzzleForward.set(0.45, -0.05, 1).transformDirection(actor.group.matrixWorld).normalize()
+    muzzleQuat.setFromUnitVectors(muzzleAxis, muzzleForward)
+    parent.getWorldQuaternion(parentQuat)
+    mount.quaternion.copy(parentQuat.invert()).multiply(muzzleQuat)
+  }
+
   function poseActor(actor, pose, dt, now) {
     const speed = Math.hypot(pose.vx || 0, pose.vz || 0)
     const run = pose.alive ? Math.min(1, speed / 5.2) : 0
@@ -305,7 +322,12 @@ export function createView(canvas) {
     const aim = pose.pitch || 0
     if (actor.skinned && actor.anim) {
       actor.anim.update(pose, dt, now)
-      if (actor.gunMount) actor.gunMount.rotation.x = -aim * 0.45 + (actor.recoil || 0) * 0.35
+      if (actor.gunMount) {
+        if (!actor.gunRest) actor.gunRest = actor.gunMount.quaternion.clone()
+        const carry = -aim * 0.45 + (actor.recoil || 0) * 0.35
+        actor.gunMount.quaternion.copy(actor.gunRest)
+        if (carry) actor.gunMount.rotateX(carry)
+      }
     } else if (!actor.baked) {
       actor.legL.rotation.x = swing * 0.95 * run
       actor.legR.rotation.x = -swing * 0.95 * run
@@ -331,7 +353,17 @@ export function createView(canvas) {
     actor.group.position.set(pose.x, pose.y + (pose.alive || actor.skinned ? 0 : -0.25), pose.z)
     actor.group.rotation.y = pose.yaw
     actor.group.rotation.z = actor.skinned ? 0 : (pose.alive ? run * 0.04 : 1.15)
+    if (actor.skinned) actor.group.rotation.x = 0
+    if (actor.skinned && actor.gunMount && (pose.menu || speed < 0.3)) pointMuzzle(actor)
     const phase = pose.phased > 0
+    if (actor.skinMats) {
+      const fade = actor.phaseFade && phase ? 0.32 : 1
+      for (const mat of actor.skinMats) {
+        mat.transparent = fade < 1
+        mat.opacity = fade
+        mat.depthWrite = fade > 0.9
+      }
+    }
     actor.visorMat.emissiveIntensity = phase ? 2.6 : pose.firing ? 2 : 1.15
     actor.group.visible = pose.visible !== false
     const bob = pose.crouch || pose.sliding ? 0.28 : 0
@@ -403,11 +435,13 @@ export function createView(canvas) {
 
     if (!playing) {
       menuAngle += dt * 0.13
+      const stand = POINTS.B.y
+      const previewZ = 3.4
       const radius = 3.5
       const camX = Math.sin(menuAngle) * radius
-      const camZ = Math.cos(menuAngle) * radius + 2.35
-      camera.position.set(camX, 2.35, camZ)
-      camera.lookAt(0, 2.45, 2.4)
+      const camZ = Math.cos(menuAngle) * radius + previewZ
+      camera.position.set(camX, stand + 1.55, camZ)
+      camera.lookAt(0, stand + 1.25, previewZ)
       viewRoot.visible = false
       const char = frame.menuCharacter || 'vesper'
       if (!preview.actor || preview.id !== char) {
@@ -422,7 +456,7 @@ export function createView(canvas) {
       }
       preview.actor.group.visible = true
       poseActor(preview.actor, {
-        x: 0, y: 1.12, z: 2.45, yaw: Math.atan2(-camX, -(camZ - 2.45)) - 0.55, vx: 0, vz: 0, alive: true, visible: true, phased: 0, pitch: 0, menu: true,
+        x: 0, y: stand, z: previewZ, yaw: Math.atan2(camX, camZ - previewZ), vx: 0, vz: 0, alive: true, visible: true, phased: 0, pitch: 0, menu: true,
       }, dt, now)
       for (const actor of actors.values()) {
         actor.group.visible = false
@@ -495,10 +529,8 @@ export function createView(canvas) {
         viewRoot.visible = false
       } else {
         camera.position.set(feet.x, feet.y + eye, feet.z)
-        camera.rotation.order = 'YXZ'
-        camera.rotation.y = frame.look.yaw
-        camera.rotation.x = -frame.look.pitch
-        camera.rotation.z = 0
+        camera.up.copy(UP)
+        camera.rotation.set(frame.look.pitch, frame.look.yaw, 0, 'YXZ')
         const spec = CHARS[me.character]
         setWeapon(me.character, (pred && pred.weaponId) || me.weapon, me.melee, meleeView > 0)
         viewRoot.visible = frame.engaged

@@ -630,7 +630,7 @@ function askLock() {
     if (playing && !paused) gate.hidden = false
     return
   }
-  swallowLook = 1
+  swallowLook = 2
   const lock = canvas.requestPointerLock()
   if (lock && typeof lock.catch === 'function') {
     lock.catch(() => {
@@ -648,7 +648,7 @@ function showAimGate() {
 
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) {
-    swallowLook = 1
+    swallowLook = 2
     return
   }
   if (playing && !paused && snap && snap.phase !== 'end' && snap.phase !== 'lobby') showAimGate()
@@ -677,7 +677,7 @@ canvas.addEventListener('mousemove', (e) => {
   const locked = document.pointerLockElement === canvas
   if (!locked && !debug) return
   if (swallowLook > 0) {
-    swallowLook -= 1
+    if (e.movementX || e.movementY) swallowLook -= 1
     return
   }
   look.yaw -= e.movementX * sens

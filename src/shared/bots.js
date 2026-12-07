@@ -1,4 +1,4 @@
-import { CHARS, POINTS, WAYPOINTS, blankInput } from './defs.js'
+import { CHARS, MAP_SCALE, POINTS, WAYPOINTS, blankInput } from './defs.js'
 import { approachAngle, difficulty, eyeHeight, losClear, nearestNode, shortestPath, weaponOf, yawTo } from './sim.js'
 
 function wrap(a) {
@@ -307,7 +307,10 @@ function objectiveGoal(match, bot) {
   if (match.mode === 'drift' && match.drift) return { x: match.drift.x, y: 0, z: match.drift.z, kind: 'obj' }
   if (match.mode === 'koth') {
     const pt = POINTS.B
-    let ax = bot.team === 0 ? -2.6 : 2.6
+    const ringIn = 1.7 * MAP_SCALE
+    const ringOut = 3.4 * MAP_SCALE
+    const ringHold = 3.2 * MAP_SCALE
+    let ax = bot.team === 0 ? -2.6 * MAP_SCALE : 2.6 * MAP_SCALE
     let az = 0
     let best = null
     let bestD = 1e9
@@ -323,12 +326,12 @@ function objectiveGoal(match, bot) {
       ax = best.pos.x
       az = best.pos.z
       const h = Math.hypot(ax - pt.x, az - pt.z) || 0.001
-      if (h < 1.7) {
-        ax = pt.x + ((ax - pt.x) / h) * 1.7
-        az = pt.z + ((az - pt.z) / h) * 1.7
-      } else if (h > 3.4) {
-        ax = pt.x + ((ax - pt.x) / h) * 3.2
-        az = pt.z + ((az - pt.z) / h) * 3.2
+      if (h < ringIn) {
+        ax = pt.x + ((ax - pt.x) / h) * ringIn
+        az = pt.z + ((az - pt.z) / h) * ringIn
+      } else if (h > ringOut) {
+        ax = pt.x + ((ax - pt.x) / h) * ringHold
+        az = pt.z + ((az - pt.z) / h) * ringHold
       }
     }
     return { x: ax, y: pt.y || 0, z: az, kind: 'obj' }

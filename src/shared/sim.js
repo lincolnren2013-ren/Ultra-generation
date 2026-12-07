@@ -1,6 +1,6 @@
 import {
   ARMORY, BOXES, CHARS, CROUCH_EYE, CROUCH_H, DT, EYE, GRAVITY, GUN_LADDER, HEIGHT, JUMP_V,
-  LINKS, MELEES, MODES, PIXEL_KINDS, PIXEL_PADS, PIXELS, POINTS, RADIUS, SPAWNS,
+  LINKS, MAP_SCALE, MELEES, MODES, PIXEL_KINDS, PIXEL_PADS, PIXELS, POINTS, RADIUS, SPAWNS,
   STEP, WAYPOINTS, WEAPONS, blankInput,
 } from './defs.js'
 
@@ -1886,7 +1886,8 @@ function stepRelic(match, dt) {
 function stepDrift(match, dt) {
   const spec = MODES.drift
   const ang = (match.time || 0) * 0.28
-  const pt = { x: Math.cos(ang) * 7.4, z: Math.sin(ang) * 7.4, y: 0, r: 3.25, yTol: 2.4 }
+  const orbit = 7.4 * MAP_SCALE
+  const pt = { x: Math.cos(ang) * orbit, z: Math.sin(ang) * orbit, y: 0, r: 3.25, yTol: 2.4 }
   match.drift = pt
   let a = 0
   let b = 0
@@ -1920,25 +1921,33 @@ function stepObjectives(match, dt) {
       p.super = Math.min(100, p.super + 3.2 * dt)
     }
     if (match.mode === 'koth') {
-      if (a > 0 && b === 0) {
-        match.score[0] += teamRate(match, 0) * dt
-        st.holder = 0
-        st.contested = false
-      } else if (b > 0 && a === 0) {
-        match.score[1] += teamRate(match, 1) * dt
-        st.holder = 1
-        st.contested = false
-      } else if (a > 0 && b > 0) {
-        st.holder = 2
-        st.contested = true
+      const only = a > 0 && b === 0 ? 0 : b > 0 && a === 0 ? 1 : -1
+      st.contested = a > 0 && b > 0
+      if (st.contested) {
+        /* both teams present: capture and tickets stay put */
+      } else if (only === -1) {
+        if (st.owner === -1) st.cap = Math.max(0, st.cap - dt / spec.capTime)
+      } else if (st.owner === only) {
+        st.cap = 1
+      } else if (st.owner !== -1 && st.owner !== only) {
+        st.cap -= dt / spec.capTime
+        if (st.cap <= 0) {
+          st.owner = -1
+          st.cap = 0
+          emit(match, { type: 'hill', holder: -1 })
+        }
       } else {
-        st.holder = -1
-        st.contested = false
+        st.cap += dt / spec.capTime
+        if (st.cap >= 1 - 1e-4) {
+          st.owner = only
+          st.cap = 1
+          emit(match, { type: 'hill', holder: only })
+        }
       }
-      if (st._prev !== undefined && st.holder !== st._prev && st.holder !== 2) {
-        emit(match, { type: 'hill', holder: st.holder })
+      st.holder = st.contested ? 2 : st.owner
+      if (!st.contested && st.owner === only && only !== -1) {
+        match.score[st.owner] += teamRate(match, st.owner) * dt
       }
-      st._prev = st.holder
     } else {
       const only = a > 0 && b === 0 ? 0 : b > 0 && a === 0 ? 1 : -1
       st.contested = a > 0 && b > 0
