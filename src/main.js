@@ -1,0 +1,652 @@
+import { BOXES, CHAR_ORDER, CHARS, MELEES, MODES, WEAPONS } from './shared/defs.js'
+import { createMatch, predictStep, spawnFighter } from './shared/sim.js'
+import { createView } from './render.js'
+import { createAudio } from './audio.js'
+import { bindHud } from './hud.js'
+
+const params = new URLSearchParams(location.search)
+const debug = params.has('debug')
+const canvas = document.getElementById('view')
+const view = createView(canvas)
+const audio = createAudio()
+const hud = bindHud()
+
+const nameInput = document.getElementById('name')
+const codeInput = document.getElementById('code')
+const menu = document.getElementById('menu')
+const lobby = document.getElementById('lobby')
+const hudEl = document.getElementById('hud')
+const gate = document.getElementById('gate')
+const pauseEl = document.getElementById('pause')
+const errorEl = document.getElementById('menu-error')
+
+let mode = localStorage.getItem('ug-mode') || 'koth'
+let character = localStorage.getItem('ug-char') || 'vesper'
+if (!CHARS[character]) character = 'vesper'
+if (!MODES[mode]) mode = 'koth'
+nameInput.value = localStorage.getItem('ug-name') || 'Runner'
+if (params.get('room')) codeInput.value = params.get('room').toUpperCase()
+
+let sens = Number(localStorage.getItem('ug-sens')) || 0.00215
+const sensInput = document.getElementById('sens')
+sensInput.value = String(sens)
+document.getElementById('mute').textContent = audio.muted ? 'Unmute' : 'Mute'
+
+const keys = {}
+const buttons = { fire: false, aim: false }
+const look = { yaw: 0, pitch: 0 }
+let engaged = false
+let paused = false
+let playing = false
+let snap = null
+let selfId = null
+let predicted = null
+let pending = []
+let seq = 0
+let ws = null
+let outbox = null
+let ping = 0
+let hurt = 0
+let introUntil = 0
+let visualEvents = []
+const ghost = {
+  phase: 'play',
+  time: 0,
+  mode: 'koth',
+  players: new Map(),
+  shields: [],
+  boxes: BOXES,
+  events: [],
+  authoritative: false,
+  silent: true,
+  points: {},
+  score: [0, 0],
+}
+
+function showError(text) {
+  errorEl.textContent = text || ''
+  document.getElementById('deploy').disabled = false
+  document.getElementById('host').disabled = false
+}
+
+function buildModes() {
+  const root = document.getElementById('modes')
+  root.innerHTML = ''
+  for (const id of ['tags', 'hunt', 'koth', 'dom', 'tdm', 'oddball', 'gungame', 'drift']) {
+    const spec = MODES[id]
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = id === mode ? 'on' : ''
+    btn.innerHTML = `<strong>${spec.short}</strong><span>${spec.name}</span>`
+    btn.addEventListener('click', () => {
+      mode = id
+      localStorage.setItem('ug-mode', id)
+      buildModes()
+      audio.ui()
+    })
+    root.appendChild(btn)
+  }
+}
+
+function buildRoster() {
+  const root = document.getElementById('roster')
+  root.innerHTML = ''
+  for (const id of CHAR_ORDER) {
+    const spec = CHARS[id]
+    const weapon = WEAPONS[spec.weapon]
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = `card ${id === character ? 'on' : ''}`
+    const speed = Math.min(100, Math.round((spec.speed / 9) * 100))
+    const hp = Math.min(100, Math.round((spec.hp / 165) * 100))
+    btn.innerHTML = `<span class="role">${spec.role}</span><strong>${spec.name}</strong>
+      <p>${spec.blurb}</p>
+      <p class="kit"><b>${spec.ability}</b> · ${weapon.name} · ${spec.gadget}</p>
+      <div class="bars"><i title="Pace"><span style="width:${speed}%"></span></i><i title="Fortitude"><span style="width:${hp}%"></span></i></div>`
+    btn.addEventListener('click', () => {
+      character = id
+      localStorage.setItem('ug-char', id)
+      buildRoster()
+      audio.ui()
+    })
+    root.appendChild(btn)
+  }
+}
+
+buildModes()
+buildRoster()
+
+function connect() {
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+  ws = new WebSocket(`${proto}://${location.host}/ws`)
+  ws.addEventListener('open', () => {
+    audio.unlock()
+    if (outbox) {
+      ws.send(JSON.stringify(outbox))
+      outbox = null
+    }
+  })
+  ws.addEventListener('message', (ev) => {
+    let msg
+    try { msg = JSON.parse(ev.data) } catch { return }
+    if (msg.t === 'state') onState(msg)
+    else if (msg.t === 'lobby') onLobby(msg)
+    else if (msg.t === 'error') showError(msg.message)
+    else if (msg.t === 'pong' && msg.at) ping = performance.now() - msg.at
+  })
+  ws.addEventListener('close', () => {
+    if (playing) hud.announce('Link lost')
+  })
+}
+
+function send(msg) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg))
+  else {
+    outbox = msg
+    connect()
+  }
+}
+
+function deploy(quick) {
+  showError('')
+  localStorage.setItem('ug-name', nameInput.value.trim() || 'Runner')
+  document.getElementById('deploy').disabled = true
+  send({
+    t: 'create',
+    quick,
+    name: nameInput.value,
+    character,
+    mode,
+  })
+}
+
+document.getElementById('deploy').addEventListener('click', () => { audio.ui(); deploy(true) })
+document.getElementById('host').addEventListener('click', () => { audio.ui(); deploy(false) })
+document.getElementById('join').addEventListener('submit', (e) => {
+  e.preventDefault()
+  audio.ui()
+  send({
+    t: 'join',
+    code: codeInput.value,
+    name: nameInput.value,
+    character,
+  })
+})
+
+function onLobby(msg) {
+  selfId = msg.selfId
+  lobby.hidden = false
+  menu.hidden = true
+  document.getElementById('lobby-code').textContent = msg.code
+  document.getElementById('lobby-list').innerHTML = msg.players.map((p) => {
+    const spec = CHARS[p.character]
+    return `<li><span>${p.name}</span><span>${spec.name} · ${p.team === 0 ? 'West' : 'East'}</span></li>`
+  }).join('')
+  const host = msg.hostId === msg.selfId
+  document.getElementById('lobby-start').hidden = !host
+  document.getElementById('deploy').disabled = false
+  document.getElementById('host').disabled = false
+}
+
+document.getElementById('lobby-start').addEventListener('click', () => send({ t: 'start' }))
+document.getElementById('lobby-leave').addEventListener('click', () => {
+  send({ t: 'leave' })
+  lobby.hidden = true
+  menu.hidden = false
+})
+
+function copyFromSnap(p, s) {
+  p.pos.x = s.x
+  p.pos.y = s.y
+  p.pos.z = s.z
+  p.vel.x = s.vx
+  p.vel.y = s.vy
+  p.vel.z = s.vz
+  p.hp = s.hp
+  p.shield = s.shield
+  p.alive = !!s.alive
+  p.onGround = !!s.onGround
+  p.sliding = !!s.sliding
+  p.slideLeft = s.sliding ? 0.4 : 0
+  p.crouch = !!s.crouch
+  p.mag = s.mag
+  p.reserve = s.reserve
+  p.reloadLeft = s.reload || 0
+  p.abilityCd = s.abilityCd || 0
+  p.gadgetCd = s.gadgetCd || 0
+  p.weaponId = s.weapon || p.weaponId
+  p.meleeId = s.melee || p.meleeId
+  p.tier = s.tier || 0
+  p.marked = s.marked ? 2 : 0
+  p.brace = s.buffs?.includes('brace') ? 1 : 0
+  p.focus = s.buffs?.includes('focus') ? 2 : 0
+  p.burstLeft = 0
+  p.super = s.super || 0
+  p.superLeft = s.superLeft || 0
+  p.phasedLeft = s.phased || 0
+  p.invuln = s.invuln || 0
+  p.fireCd = s.fireCd || 0
+  p.shotIndex = s.shot || 0
+  p.grapple = s.grapple ? { ...s.grapple, time: 0.45, rift: false, didDamage: true } : null
+  p.pulled = s.pulled || 0
+  p.pullerId = s.puller || null
+  p.pullX = s.pullX || 0
+  p.pullY = s.pullY || 0
+  p.pullZ = s.pullZ || 0
+  p.swift = s.buffs?.includes('swift') ? 2 : 0
+  p.surge = s.buffs?.includes('surge') ? 2 : 0
+  p.mend = s.buffs?.includes('mend') ? 1 : 0
+  p.aegisT = s.buffs?.includes('aegis') ? 2 : 0
+  p._shieldFromPixel = !!s.buffs?.includes('aegis')
+  p.kills = s.kills
+  p.deaths = s.deaths
+  p.damage = s.damage
+  p.presence = s.presence
+  p.respawnLeft = s.respawn || 0
+  p.character = s.character
+  p.team = s.team
+  p.name = s.name
+  p.prevBtn = { jump: false, slide: false, fire: false, aim: false, reload: false, ability: false, gadget: false, melee: false, super: false, ...(s.btn || {}) }
+}
+
+function bootPredicted(me, mode) {
+  const temp = createMatch(mode || 'koth')
+  return spawnFighter(temp, { id: me.id, name: me.name, team: me.team, character: me.character })
+}
+
+function syncGhost(msg, me) {
+  ghost.phase = msg.phase
+  ghost.time = msg.time
+  ghost.mode = msg.mode
+  ghost.shields = (msg.shields || []).map((s) => ({
+    id: s.id,
+    ownerId: me.id,
+    team: s.team,
+    life: s.life,
+    box: s,
+  }))
+  ghost.players = new Map()
+  for (const p of msg.players) {
+    if (p.id === me.id) ghost.players.set(p.id, predicted)
+    else {
+      ghost.players.set(p.id, {
+        id: p.id,
+        team: p.team,
+        alive: !!p.alive,
+        pos: { x: p.x, y: p.y, z: p.z },
+        crouch: !!p.crouch,
+        sliding: !!p.sliding,
+        phasedLeft: p.phased || 0,
+        invuln: p.invuln || 0,
+        character: p.character,
+      })
+    }
+  }
+}
+
+function reconcile(msg) {
+  const me = msg.players.find((p) => p.id === msg.selfId)
+  if (!me) return
+  if (!predicted || predicted.id !== me.id || predicted.character !== me.character) {
+    predicted = bootPredicted(me, msg.mode)
+    look.yaw = me.yaw
+    look.pitch = me.pitch
+    pending = []
+  }
+  const rest = pending.filter((input) => input.seq > (me.seq || 0))
+  pending = rest
+  copyFromSnap(predicted, me)
+  syncGhost(msg, me)
+  if (predicted.alive && msg.phase !== 'end') {
+    for (const input of rest) predictStep(ghost, predicted, input, 1 / 60)
+  }
+}
+
+function onState(msg) {
+  if (msg.t !== 'state' && !msg.players) return
+  const previousId = selfId
+  selfId = msg.selfId
+  if (previousId && previousId !== selfId) {
+    predicted = null
+    pending = []
+    engaged = false
+  }
+  try {
+    reconcile(msg)
+  } catch (err) {
+    console.error(err)
+  }
+  const events = msg.events || []
+  snap = msg
+  playing = true
+  menu.hidden = true
+  lobby.hidden = true
+  hudEl.hidden = false
+  if (!engaged && msg.phase !== 'end') gate.hidden = false
+  if (msg.phase === 'play' && introUntil === 0) {
+    const me = msg.players.find((p) => p.id === selfId)
+    if (me && CHARS[me.character]) introUntil = performance.now() + 6500
+  }
+  visualEvents.push(...events)
+  handleEvents(events)
+}
+
+function handleEvents(events) {
+  const me = snap?.players?.find((p) => p.id === selfId)
+  for (const e of events) {
+    if (e.type === 'shot') {
+      const shooter = snap.players.find((p) => p.id === e.id)
+      if (e.id !== selfId) {
+        const gun = WEAPONS[shooter?.weapon] || WEAPONS[CHARS[shooter?.character || 'vesper'].weapon]
+        audio.shot(gun.audio || gun.id)
+      }
+    } else if (e.type === 'hit') {
+      if (e.attacker === selfId) {
+        audio.hit(e.head)
+        hud.hitMarker(e.head)
+      }
+      if (e.victim === selfId) {
+        audio.hurt()
+        hurt = 1
+        const dx = (e.ax ?? 0) - (predicted?.pos.x ?? 0)
+        const dz = (e.az ?? 0) - (predicted?.pos.z ?? 0)
+        const incoming = Math.atan2(-dx, -dz)
+        let rel = incoming - look.yaw
+        while (rel > Math.PI) rel -= Math.PI * 2
+        while (rel < -Math.PI) rel += Math.PI * 2
+        hud.hurtFrom(rel)
+      }
+    } else if (e.type === 'kill') {
+      const a = snap.players.find((p) => p.id === e.attacker)
+      const v = snap.players.find((p) => p.id === e.victim)
+      if (a && v) {
+        const weapon = (WEAPONS[a.weapon] || WEAPONS[CHARS[a.character].weapon]).name
+        hud.pushFeed(`${a.name} · ${weapon} · ${v.name}`)
+      }
+      if (e.attacker === selfId || e.victim === selfId) audio.kill()
+    } else if (e.type === 'arm' && e.id === selfId) {
+      const label = e.gun ? WEAPONS[e.gun]?.name : e.melee
+      hud.announce(label || 'Gear')
+      audio.pickup()
+    } else if (e.type === 'gunup' && e.id === selfId) {
+      hud.announce(e.tier >= 12 ? 'Ladder clear' : (WEAPONS[e.gun]?.name || 'Next gun'))
+      audio.pickup()
+    } else if (e.type === 'relic') {
+      hud.announce(e.team === me?.team ? 'Relic is yours' : 'Relic taken')
+      audio.announce()
+    } else if (e.type === 'pixel') {
+      if (e.id === selfId) audio.pickup()
+      const who = snap.players.find((p) => p.id === e.id)
+      if (who) hud.pushFeed(`${who.name} took ${e.kind}`)
+    } else if (e.type === 'ability' && e.id === selfId && e.ability !== 'whiff') audio.ability()
+    else if (e.type === 'super' && e.id === selfId) audio.super()
+    else if (e.type === 'melee' && e.id === selfId) audio.melee()
+    else if (e.type === 'dry' && e.id === selfId) audio.dry()
+    else if (e.type === 'point') {
+      const mine = me?.team
+      hud.announce(e.team === -1 ? `${e.id} open` : e.team === mine ? `${e.id} secured` : `${e.id} lost`)
+      audio.announce()
+    } else if (e.type === 'hill') {
+      if (e.holder === me?.team) hud.announce('Hill secured')
+      else if (e.holder === (me?.team ^ 1)) hud.announce('Hill lost')
+      else if (e.holder < 0) hud.announce('Hill open')
+    } else if (e.type === 'fight') {
+      hud.announce('Fight')
+      audio.announce()
+    } else if (e.type === 'overtime') {
+      hud.announce('Overtime')
+      audio.announce()
+    } else if (e.type === 'secret' && e.id === selfId) {
+      const gun = e.gun ? WEAPONS[e.gun]?.name : ''
+      const act = e.activity === 'courier' ? 'Courier shield' : e.activity === 'blackout' ? 'Blackout' : e.activity === 'relay' ? 'Relay' : ''
+      hud.announce(e.break ? 'Weapon broke' : gun ? (e.stay ? `${gun} stays` : gun) : act)
+    } else if (e.type === 'tag' && e.id === selfId) {
+      hud.announce(e.confirm ? 'Tag confirmed' : 'Tag denied')
+    } else if (e.type === 'hunt') {
+      hud.announce('Mark moved')
+    } else if (e.type === 'end') {
+      hud.announce(e.winner === me?.team ? 'Victory' : e.winner === -1 ? 'Draw' : 'Defeat')
+    }
+  }
+}
+
+function sampleInput() {
+  const control = engaged && !paused
+  const forward = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)
+  const strafe = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0)
+  return {
+    seq: 0,
+    forward: control ? forward : 0,
+    strafe: control ? strafe : 0,
+    jump: !!(control && keys.Space),
+    slide: !!(control && (keys.ShiftLeft || keys.ShiftRight)),
+    fire: !!(control && buttons.fire),
+    aim: !!(control && buttons.aim),
+    reload: !!(control && keys.KeyR),
+    ability: !!(control && keys.KeyF),
+    gadget: !!(control && keys.KeyC),
+    melee: !!(control && keys.KeyV),
+    super: !!(control && keys.KeyQ),
+    yaw: look.yaw,
+    pitch: look.pitch,
+  }
+}
+
+function simTick() {
+  if (!playing || !snap || !predicted || !engaged || paused) return
+  if (snap.phase === 'end' || snap.phase === 'lobby') return
+  const input = sampleInput()
+  input.seq = ++seq
+  pending.push(input)
+  if (pending.length > 40) pending.shift()
+  send({ t: 'input', ...input })
+  if (!predicted.alive) return
+  syncGhost(snap, snap.players.find((p) => p.id === selfId) || predicted)
+  ghost.players.set(predicted.id, predicted)
+  predictStep(ghost, predicted, input, 1 / 60)
+  if (predicted.justShot) {
+    const spec = CHARS[predicted.character]
+    view.localFire(predicted.justShot, spec.color)
+    const weapon = WEAPONS[predicted.weaponId] || WEAPONS[spec.weapon]
+    audio.shot(weapon.audio || weapon.id)
+    look.pitch += weapon.recoil * (input.aim ? 0.035 : 0.055)
+    look.yaw += (Math.random() * 2 - 1) * weapon.recoilYaw * 0.35
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  keys[e.code] = true
+  if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
+  if (e.code === 'Tab') hud.board(snap, currentMe(), true)
+  if (e.code === 'KeyM') document.getElementById('mute').textContent = audio.toggle() ? 'Unmute' : 'Mute'
+  if (e.code === 'Escape' && playing) {
+    paused = true
+    pauseEl.hidden = false
+    gate.hidden = true
+    send({ t: 'pause', paused: true })
+    document.exitPointerLock?.()
+  }
+  if (e.code === 'ArrowLeft') look.yaw += 0.06
+  if (e.code === 'ArrowRight') look.yaw -= 0.06
+  if (e.code === 'ArrowUp') look.pitch = Math.min(1.2, look.pitch + 0.04)
+  if (e.code === 'ArrowDown') look.pitch = Math.max(-1.2, look.pitch - 0.04)
+})
+window.addEventListener('keyup', (e) => {
+  keys[e.code] = false
+  if (e.code === 'Tab') hud.board(snap, currentMe(), false)
+})
+canvas.addEventListener('contextmenu', (e) => e.preventDefault())
+canvas.addEventListener('mousedown', (e) => {
+  if (!playing) return
+  engage()
+  if (e.button === 0) buttons.fire = true
+  if (e.button === 2) buttons.aim = true
+})
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 0) buttons.fire = false
+  if (e.button === 2) buttons.aim = false
+})
+canvas.addEventListener('mousemove', (e) => {
+  if (!playing || !engaged || paused) return
+  if (document.pointerLockElement === canvas || debug || engaged) {
+    look.yaw -= e.movementX * sens
+    look.pitch -= e.movementY * sens
+    look.pitch = Math.max(-1.35, Math.min(1.35, look.pitch))
+  }
+})
+canvas.addEventListener('click', () => {
+  if (playing) engage()
+})
+
+function engage() {
+  if (!playing || paused) return
+  engaged = true
+  gate.hidden = true
+  audio.unlock()
+  const lock = canvas.requestPointerLock?.()
+  if (lock && typeof lock.catch === 'function') lock.catch(() => {})
+}
+
+document.getElementById('resume').addEventListener('click', () => {
+  paused = false
+  pauseEl.hidden = true
+  send({ t: 'pause', paused: false })
+  engage()
+})
+document.getElementById('quit').addEventListener('click', leaveMatch)
+document.getElementById('end-leave').addEventListener('click', leaveMatch)
+document.getElementById('rematch').addEventListener('click', () => {
+  send({ t: 'rematch' })
+  pauseEl.hidden = true
+  engaged = false
+  gate.hidden = false
+})
+document.getElementById('mute').addEventListener('click', () => {
+  document.getElementById('mute').textContent = audio.toggle() ? 'Unmute' : 'Mute'
+})
+sensInput.addEventListener('input', () => {
+  sens = Number(sensInput.value)
+  localStorage.setItem('ug-sens', String(sens))
+})
+
+function leaveMatch() {
+  send({ t: 'leave' })
+  playing = false
+  engaged = false
+  paused = false
+  snap = null
+  predicted = null
+  pending = []
+  selfId = null
+  hudEl.hidden = true
+  pauseEl.hidden = true
+  lobby.hidden = true
+  menu.hidden = false
+  document.exitPointerLock?.()
+  document.getElementById('deploy').disabled = false
+  document.getElementById('host').disabled = false
+}
+
+function currentMe() {
+  if (!snap) return null
+  return snap.players.find((p) => p.id === selfId) || null
+}
+
+function displayMe() {
+  const server = currentMe()
+  if (!server) return null
+  if (!predicted) return server
+  return {
+    ...server,
+    hp: server.hp,
+    shield: server.shield,
+    alive: server.alive,
+    mag: predicted.mag,
+    reserve: predicted.reserve,
+    abilityCd: predicted.abilityCd,
+    super: Math.max(server.super, predicted.super),
+    superLeft: server.superLeft,
+    buffs: server.buffs,
+    character: server.character,
+    team: server.team,
+    reload: predicted.reloadLeft,
+  }
+}
+
+let last = performance.now()
+let acc = 0
+let pingAt = 0
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000)
+  last = now
+  if (playing && snap && snap.phase !== 'end' && snap.phase !== 'lobby') {
+    acc += dt
+    while (acc >= 1 / 60) {
+      simTick()
+      acc -= 1 / 60
+    }
+  }
+  hurt = Math.max(0, hurt - dt * 1.4)
+  const me = displayMe()
+  const spec = me && CHARS[me.character]
+  const speed = predicted ? Math.hypot(predicted.vel.x, predicted.vel.z) : 0
+  view.update({
+    dt,
+    now,
+    snap: playing ? snap : null,
+    selfId,
+    predicted: engaged ? predicted : null,
+    look,
+    engaged,
+    menuCharacter: character,
+    events: visualEvents,
+  })
+  visualEvents = []
+  if (playing && me) {
+    const intro = spec && performance.now() < introUntil
+      ? `${spec.name} · ${spec.role}. ${spec.ability} is ${spec.abilityKey === 'blink' ? 'a short blink' : spec.abilityKey === 'grapple' ? 'a hook' : spec.ability}. ${spec.passive} is always on.`
+      : ''
+    hud.update(snap, { ...me, abilityCd: me.abilityCd, mag: me.mag }, {
+      predicted,
+      wide: speed > 6 || buttons.fire,
+      hurt,
+      reloading: (predicted?.reloadLeft || 0) > 0,
+      weaponName: (WEAPONS[me.weapon] || (spec && WEAPONS[spec.weapon]))?.name || '',
+      meleeName: MELEES[me.melee]?.name || spec?.melee?.name || 'Melee',
+      gadgetName: spec?.gadget || 'Gadget',
+      intro: me.alive ? intro : `Respawn ${Math.ceil(currentMe()?.respawn || 0)}`,
+    })
+    hud.endScreen(snap, me)
+    if (!me.alive) gate.hidden = true
+  }
+  if (now > pingAt && ws && ws.readyState === 1) {
+    pingAt = now + 1000
+    send({ t: 'ping', at: now })
+  }
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+
+if (debug) {
+  window.__UG = {
+    engage() { playing && engage() },
+    look(dx, dy) {
+      look.yaw -= dx
+      look.pitch = Math.max(-1.2, Math.min(1.2, look.pitch - dy))
+    },
+    setKey(code, down) { keys[code] = down },
+    fire(v) { buttons.fire = !!v },
+    aim(v) { buttons.aim = !!v },
+    state() {
+      return {
+        snap,
+        selfId,
+        room: snap?.code,
+        predicted: predicted && { x: predicted.pos.x, y: predicted.pos.y, z: predicted.pos.z, hp: predicted.hp, alive: predicted.alive, character: predicted.character, yaw: look.yaw, pitch: look.pitch },
+        me: currentMe(),
+        ping,
+      }
+    },
+  }
+}

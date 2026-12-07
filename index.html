@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ultra Generation</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23090b0e' width='32' height='32'/%3E%3Cpath d='M6 24 L16 6 L26 24' fill='none' stroke='%23dff25a' stroke-width='2.4'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600&family=Sora:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="menu">
+    <section class="menu-left">
+      <p class="eyebrow">Match protocol</p>
+      <h1><span>Ultra</span><span>Generation</span></h1>
+      <p class="lede">Four kits, a weapon rack, and more than one way to win the yard. Tags and Hunt are live. Secret guns stay or break on a clock.</p>
+      <label class="field">Callsign
+        <input id="name" maxlength="16" autocomplete="off" spellcheck="false" value="Runner" />
+      </label>
+      <div class="mode-label">Mode</div>
+      <div class="modes" id="modes"></div>
+      <div class="mode-label">Tasks</div>
+      <ul class="secrets" id="menu-tasks">
+        <li><b>First blood</b> +2 score</li>
+        <li><b>Hill</b> hold 10s, 40 shield</li>
+        <li><b>Deny</b> 2 tags, clear cooldowns</li>
+        <li><b>Duel</b> kill who hit you, 35 shield</li>
+        <li><b>Pixels</b> pick up 3, +1 score</li>
+        <li><b>Flick</b> melee kill, 8 seconds</li>
+      </ul>
+      <div class="mode-label">Secret goals</div>
+      <ul class="secrets" id="secrets">
+        <li><b>Glassbow</b> 8 headshots, one life, stays</li>
+        <li><b>Whisper</b> 4 kills, 0 deaths, stays</li>
+        <li><b>Riot</b> melee 3, one life, stays</li>
+        <li><b>Sunspike</b> 5 kills, no death, 18s</li>
+        <li><b>Halo</b> hold an objective 20s, 14s</li>
+        <li><b>Courier</b> 3 pixels, one life, shield</li>
+        <li><b>Blackout</b> kill while Crushing, super</li>
+        <li><b>Relay</b> kill within 3s of an ability</li>
+      </ul>
+      <div class="actions">
+        <button id="deploy" class="go" type="button">Deploy</button>
+        <button id="host" class="ghost" type="button">Private room</button>
+      </div>
+      <form id="join" class="join">
+        <input id="code" maxlength="4" placeholder="CODE" autocomplete="off" spellcheck="false" />
+        <button type="submit">Join</button>
+      </form>
+      <p id="menu-error" class="err"></p>
+      <p class="fine">WASD move · mouse aim · Shift slide · Space jump · LMB fire · RMB aim · F ability · C gadget · Q super · V melee · R reload · Tab board · M mute</p>
+    </section>
+    <div class="menu-gap"></div>
+    <section class="roster" id="roster"></section>
+  </div>
+  <div id="lobby" hidden>
+    <div class="lobby-card">
+      <p class="eyebrow">Private room</p>
+      <h2 id="lobby-code">----</h2>
+      <p class="lede">Leave this tab open. In a second window, open the same address and join with the code.</p>
+      <ul id="lobby-list"></ul>
+      <div class="actions">
+        <button id="lobby-start" class="go" type="button">Start match</button>
+        <button id="lobby-leave" class="ghost" type="button">Back</button>
+      </div>
+    </div>
+  </div>
+  <div id="hud" hidden>
+    <div id="announce"></div>
+    <header class="scorebar">
+      <div class="side mine">
+        <b id="score-me">0</b>
+        <span id="label-me">You</span>
+      </div>
+      <div class="clock">
+        <div id="mode-label">Hill</div>
+        <div id="timer">3:00</div>
+        <div id="phase-label"></div>
+      </div>
+      <div class="side theirs">
+        <span>Opposition</span>
+        <b id="score-them">0</b>
+      </div>
+    </header>
+    <div id="objectives"></div>
+    <div id="pressure"><i id="pressure-fill"></i><span id="pressure-label">Light</span></div>
+    <div id="goals"></div>
+    <div id="feed"></div>
+    <div id="room-pill"></div>
+    <canvas id="minimap" width="168" height="168"></canvas>
+    <div id="buffs"></div>
+    <div id="cross"><i></i><i></i><i></i><i></i><b id="hitmark"></b></div>
+    <div id="vignette"></div>
+    <div id="arrows"></div>
+    <p id="intro"></p>
+    <footer class="dock">
+      <div class="vitals">
+        <div class="hp-line">
+          <strong id="hp-num">100</strong>
+          <div class="track"><i id="hp-fill"></i><i id="sh-fill"></i></div>
+        </div>
+        <div id="char-line">Vesper</div>
+      </div>
+      <div class="kits">
+        <div id="ability" class="keycap"><kbd>F</kbd><em id="ability-name">Blink</em><span id="ability-cd"></span></div>
+        <div id="super" class="keycap super"><kbd>Q</kbd><em id="super-name">Super</em><i id="super-fill"></i></div>
+        <div id="gadget" class="keycap"><kbd>C</kbd><em id="gadget-name">Slip</em><span id="gadget-cd"></span></div>
+        <div class="keycap melee"><kbd>V</kbd><em>Melee</em></div>
+      </div>
+      <div class="ammo">
+        <div class="mag-row"><b id="mag">28</b><span id="reserve">112</span></div>
+        <div id="weapon-name">Wisp</div>
+      </div>
+    </footer>
+    <div id="gate">
+      <div>
+        <p class="eyebrow">Arena live</p>
+        <h2>Click to deploy</h2>
+        <p>Pointer lock keeps the aim honest. Esc opens the pause menu. The match does not wait.</p>
+      </div>
+    </div>
+    <div id="pause" hidden>
+      <div class="panel">
+        <p class="eyebrow">Paused locally</p>
+        <h2>Hold still</h2>
+        <p id="pause-note">Bots keep the clock if you are the only pilot. A second player does not freeze.</p>
+        <label class="field">Sensitivity
+          <input id="sens" type="range" min="0.0008" max="0.0045" step="0.0001" />
+        </label>
+        <div class="actions">
+          <button id="resume" class="go" type="button">Resume</button>
+          <button id="mute" class="ghost" type="button">Mute</button>
+          <button id="quit" class="ghost" type="button">Leave match</button>
+        </div>
+      </div>
+    </div>
+    <div id="end" hidden>
+      <div class="panel">
+        <p class="eyebrow" id="end-kicker">Result</p>
+        <h2 id="end-title">Victory</h2>
+        <p id="end-score">0 — 0</p>
+        <ol id="end-stats"></ol>
+        <div class="actions">
+          <button id="rematch" class="go" type="button">Rematch</button>
+          <button id="end-leave" class="ghost" type="button">Menu</button>
+        </div>
+      </div>
+    </div>
+    <div id="board" hidden>
+      <table>
+        <thead><tr><th>Pilot</th><th>K</th><th>D</th><th>Dmg</th><th>Obj</th></tr></thead>
+        <tbody id="board-body"></tbody>
+      </table>
+    </div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
