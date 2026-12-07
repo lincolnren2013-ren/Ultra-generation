@@ -28,7 +28,7 @@ function glowTexture() {
 
 export function createView(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6))
+  renderer.setPixelRatio(1)
   renderer.setSize(window.innerWidth, window.innerHeight)
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -51,7 +51,7 @@ export function createView(canvas) {
   scene.add(hemi)
   const sun = new THREE.DirectionalLight('#ffd27a', 2.6)
   sun.position.set(22, 28, 14)
-  sun.castShadow = true
+  sun.castShadow = false
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.camera.near = 2
   sun.shadow.camera.far = 80
@@ -73,10 +73,15 @@ export function createView(canvas) {
   gunLight.position.set(0.15, 0.22, -0.15)
   camera.add(gunLight)
 
-  const built = buildArena(scene)
-  const beacons = built.beacons
-  const arenaRoot = built.root
-  buildEnvironment(scene)
+  let arenaRoot = null
+  let beacons = null
+  function ensureYard() {
+    if (arenaRoot) return
+    const built = buildArena(scene)
+    beacons = built.beacons
+    arenaRoot = built.root
+    buildEnvironment(scene)
+  }
   const raycaster = new THREE.Raycaster()
   const shadowDown = new THREE.Vector3(0, -1, 0)
   const shadowOrigin = new THREE.Vector3()
@@ -143,17 +148,33 @@ export function createView(canvas) {
   seismic.visible = false
   scene.add(seismic)
   let seismicLife = 0
+  const menuPad = new THREE.Mesh(
+    new THREE.CircleGeometry(5.5, 24),
+    new THREE.MeshStandardMaterial({ color: '#d7c4a8', roughness: 0.92, metalness: 0.02 }),
+  )
+  menuPad.rotation.x = -Math.PI / 2
+  menuPad.position.set(0, 1.08, 2.45)
+  menuPad.receiveShadow = false
+  scene.add(menuPad)
+  let matchPixels = false
 
-  const composer = new EffectComposer(renderer)
-  composer.addPass(new RenderPass(scene, camera))
-  const ssao = new SSAOPass(scene, camera, window.innerWidth, window.innerHeight)
-  ssao.kernelRadius = 0.55
-  ssao.minDistance = 0.001
-  ssao.maxDistance = 0.14
-  composer.addPass(ssao)
-  const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.42, 0.84)
-  composer.addPass(bloom)
-  composer.addPass(new OutputPass())
+  let composer = null
+  let ssao = null
+  function ensureComposer() {
+    if (composer) return composer
+    composer = new EffectComposer(renderer)
+    composer.addPass(new RenderPass(scene, camera))
+    ssao = new SSAOPass(scene, camera, window.innerWidth, window.innerHeight)
+    ssao.kernelRadius = 0.55
+    ssao.minDistance = 0.001
+    ssao.maxDistance = 0.14
+    composer.addPass(ssao)
+    const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.22, 0.42, 0.84)
+    composer.addPass(bloom)
+    composer.addPass(new OutputPass())
+    composer.setSize(window.innerWidth, window.innerHeight)
+    return composer
+  }
 
   function resize() {
     const w = window.innerWidth
@@ -161,8 +182,8 @@ export function createView(canvas) {
     camera.aspect = w / Math.max(1, h)
     camera.updateProjectionMatrix()
     renderer.setSize(w, h)
-    composer.setSize(w, h)
-    ssao.setSize(w, h)
+    if (composer) composer.setSize(w, h)
+    if (ssao) ssao.setSize(w, h)
   }
   window.addEventListener('resize', resize)
 
@@ -339,6 +360,10 @@ export function createView(canvas) {
     actor.group.visible = pose.visible !== false
     const bob = pose.crouch || pose.sliding ? 0.28 : 0
     actor.body.position.y = -bob + Math.sin(now * 0.0024) * (run > 0.2 ? 0.01 : 0.018)
+    if (pose.menu) {
+      if (actor.shadow) actor.shadow.visible = false
+      return
+    }
     plantShadow(actor, pose)
   }
 
@@ -352,6 +377,7 @@ export function createView(canvas) {
     shadowOrigin.set(pose.x, pose.y + 1.1, pose.z)
     raycaster.set(shadowOrigin, shadowDown)
     raycaster.far = 8
+    if (!arenaRoot) return
     const hit = raycaster.intersectObject(arenaRoot, true)[0]
     const y = hit ? hit.point.y + 0.03 : Math.max(0.03, pose.y)
     shadow.position.set(pose.x, y, pose.z)
@@ -395,6 +421,7 @@ export function createView(canvas) {
     const now = frame.now || performance.now()
     const snap = frame.snap
     const playing = !!(snap && snap.phase && snap.phase !== 'lobby')
+    if (playing) ensureYard()
     const me = playing ? snap.players.find((p) => p.id === frame.selfId) : null
     const pred = frame.predicted
 
@@ -687,7 +714,19 @@ export function createView(canvas) {
       if (relic) relic.visible = false
       if (driftRing) driftRing.visible = false
     }
-    composer.render()
+    if (arenaRoot) arenaRoot.visible = playing
+    menuPad.visible = !playing
+    sun.castShadow = playing
+    if (!playing) {
+      renderer.render(scene, camera)
+      return
+    }
+    if (!matchPixels) {
+      matchPixels = true
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
+      renderer.setSize(window.innerWidth, window.innerHeight)
+    }
+    ensureComposer().render()
   }
 
   function syncWorld(snap, dt) {

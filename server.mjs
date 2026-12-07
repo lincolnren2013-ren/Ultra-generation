@@ -288,8 +288,9 @@ function refuseUpgrade(socket) {
 }
 
 const httpServer = http.createServer()
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
-if (DEV) {
+if (isEntry && DEV) {
   const { createServer } = await import('vite')
   const vite = await createServer({
     root: __dirname,
@@ -302,12 +303,19 @@ if (DEV) {
       res.end('not found')
     })
   })
-} else {
+} else if (isEntry) {
   if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     console.error('Missing dist/index.html. Run npm run build first.')
     process.exit(1)
   }
   httpServer.on('request', serveStatic)
+} else {
+  httpServer.on('request', (_req, res) => {
+    res.statusCode = 426
+    res.setHeader('Connection', 'Upgrade')
+    res.setHeader('Upgrade', 'websocket')
+    res.end('Expected a WebSocket upgrade')
+  })
 }
 
 const wss = new WebSocketServer({
@@ -321,7 +329,8 @@ httpServer.on('upgrade', (req, socket, head) => {
     refuseUpgrade(socket)
     return
   }
-  if (pathname !== '/ws' || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS) {
+  const socketPath = pathname === '/api/ws' || pathname === '/ws' || pathname === '/'
+  if (!socketPath || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS) {
     refuseUpgrade(socket)
     return
   }
@@ -435,6 +444,10 @@ setInterval(() => {
   }
 }, 50)
 
-httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`Ultra Generation  http://localhost:${PORT}`)
-})
+if (isEntry) {
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Ultra Generation  http://localhost:${PORT}`)
+  })
+}
+
+export { httpServer as gameServer }

@@ -119,7 +119,7 @@ buildRoster()
 function connect() {
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  ws = new WebSocket(`${proto}://${location.host}/ws`)
+  ws = new WebSocket(`${proto}://${location.host}/api/ws`)
   ws.addEventListener('open', () => {
     audio.unlock()
     if (outbox) {

@@ -14,11 +14,13 @@ const FILES = {
 
 const loader = new FBXLoader()
 const loaded = {}
-for (const [key, url] of Object.entries(FILES)) {
+async function readMotion(url) {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`motion ${url} ${res.status}`)
-  loaded[key] = loader.parse(await res.arrayBuffer(), '')
+  return loader.parse(await res.arrayBuffer(), '')
 }
+loaded.run = await readMotion(FILES.run)
+loaded.getup = await readMotion(FILES.getup)
 
 const template = loaded.run
 template.traverse((obj) => {
@@ -68,8 +70,6 @@ function lockClip(clip) {
 
 const clips = {
   run: lockClip(loaded.run.animations[0]),
-  turn: lockClip(loaded.turn.animations[0]),
-  strafe: lockClip(loaded.strafe.animations[0]),
   getup: lockClip(loaded.getup.animations[0]),
 }
 
@@ -101,6 +101,12 @@ function holdPose(source, duration) {
 }
 
 clips.idle = holdPose(clips.getup, 1.35)
+clips.turn = clips.run.clone()
+clips.strafe = clips.run.clone()
+void Promise.all([
+  readMotion(FILES.turn).then((group) => { clips.turn = lockClip(group.animations[0]) }),
+  readMotion(FILES.strafe).then((group) => { clips.strafe = lockClip(group.animations[0]) }),
+]).catch(() => {})
 
 function parentToBone(mesh, bone, worldPos, worldQuat) {
   bone.updateWorldMatrix(true, false)
@@ -404,8 +410,9 @@ function makeAnim(rig) {
     presentArms() {
       const arm = rig.getObjectByName('mixamorigRightArm')
       const fore = rig.getObjectByName('mixamorigRightForeArm')
-      if (arm) arm.rotation.x -= 1.15
-      if (fore) fore.rotation.x -= 0.45
+      // Local ready hold: muzzle forward and level, not up in the air.
+      if (arm) arm.rotation.set(0, 0, 1.2)
+      if (fore) fore.rotation.set(0, 0, -0.08)
     },
     beginRise() {
       const up = actions.getup

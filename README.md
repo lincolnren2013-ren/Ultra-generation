@@ -11,7 +11,7 @@ npm run dev
 
 Open http://localhost:5173
 
-`npm test` runs the simulation checks. `npm run build` writes the production page into `dist`. `npm start` serves that build and the match socket. It does not start the Vite development server.
+`npm test` runs the simulation checks. `npm run build` writes the production page into `dist`. `npm start` serves that build. The match socket is `/api/ws` on that same server, including the hosted app, not only `npm run dev`.
 
 ## A second player
 
