@@ -93,23 +93,35 @@ export function bindHud() {
     if (goals) {
       const g = me.goals || {}
       const line = (name, text, on) => `<span class="${on ? 'on' : ''}"><b>${name}</b> ${text}</span>`
-      const temp = g.temp === 'sunspike' ? `Sunspike ${Math.ceil(g.tempLeft || 0)}s` : g.temp === 'halo' ? `Halo ${Math.ceil(g.tempLeft || 0)}s` : g.temp === 'pistol' ? `Flick ${Math.ceil(g.tempLeft || 0)}s` : ''
-      goals.innerHTML = [
-        line('First blood', g.blood ? '+2' : 'open', g.blood),
-        line('Hill', g.hillDone ? '40 shield' : `${Math.min(10, Math.floor(g.hill || 0))}/10`, g.hillDone),
-        line('Deny', g.denyDone ? 'cleared' : `${Math.min(2, g.denies || 0)}/2`, g.denyDone),
-        line('Duel', (g.duels || 0) ? '35 shield' : '8s', (g.duels || 0) > 0),
-        line('Pixels', g.pixelDone ? '+1' : `${Math.min(3, g.pixels || 0)}/3`, g.pixelDone),
-        line('Flick', g.flick ? (temp || '8s') : 'melee', g.flick),
-        line('Glassbow', g.glass ? 'stays' : `${g.hs || 0}/8`, g.glass),
-        line('Whisper', g.whisper ? 'stays' : (g.deaths ? 'lost' : `${Math.min(4, g.kills || 0)}/4`), g.whisper),
-        line('Riot', g.riot ? 'stays' : `${g.melee || 0}/3`, g.riot),
-        line('Sunspike', temp || `${Math.min(5, g.lifeKills || 0)}/5`, g.temp === 'sunspike'),
-        line('Halo', g.temp === 'halo' ? temp : `${Math.min(20, Math.floor(g.obj || 0))}/20`, g.temp === 'halo'),
-        line('Courier', `${Math.min(3, g.pixels || 0)}/3`, (g.pixels || 0) >= 3),
-        line('Blackout', press.word === 'Crushing' ? 'live' : 'Crushing', press.word === 'Crushing'),
-        line('Relay', '3s', false),
-      ].join('')
+      const rows = []
+      const add = (name, text, on) => {
+        if (rows.length >= 4) return
+        rows.push(line(name, text, on))
+      }
+      if (g.temp === 'sunspike') add('Sunspike', `${Math.ceil(g.tempLeft || 0)}s`, true)
+      else if (g.temp === 'halo') add('Halo', `${Math.ceil(g.tempLeft || 0)}s`, true)
+      else if (g.temp === 'pistol') add('Flick', `${Math.ceil(g.tempLeft || 0)}s`, true)
+      if (g.blood) add('First blood', '+2', true)
+      if (g.hillDone) add('Hill', '40 shield', true)
+      else if ((g.hill || 0) > 0) add('Hill', `${Math.min(10, Math.floor(g.hill))}/10`, false)
+      if (g.denyDone) add('Deny', 'cleared', true)
+      else if ((g.denies || 0) > 0) add('Deny', `${Math.min(2, g.denies)}/2`, false)
+      if (g.pixelDone) add('Pixels', '+1', true)
+      else if ((g.pixels || 0) > 0) add('Pixels', `${Math.min(3, g.pixels)}/3`, false)
+      if (g.glass) add('Glassbow', 'stays', true)
+      else if ((g.hs || 0) > 0) add('Glassbow', `${g.hs}/8`, false)
+      if (g.whisper) add('Whisper', 'stays', true)
+      else if ((g.kills || 0) > 0 && !g.deaths) add('Whisper', `${Math.min(4, g.kills)}/4`, false)
+      if (g.riot) add('Riot', 'stays', true)
+      else if ((g.melee || 0) > 0) add('Riot', `${g.melee}/3`, false)
+      if ((g.duels || 0) > 0) add('Duel', '35 shield', true)
+      if ((g.lifeKills || 0) > 0 && g.temp !== 'sunspike') add('Sunspike', `${Math.min(5, g.lifeKills)}/5`, false)
+      if ((g.obj || 0) > 0 && g.temp !== 'halo') add('Halo', `${Math.min(20, Math.floor(g.obj))}/20`, false)
+      if (press.word === 'Crushing') add('Blackout', 'live', true)
+      if (!g.blood) add('First blood', 'open', false)
+      if (!g.hillDone && !(g.hill > 0) && (snap.mode === 'koth' || snap.mode === 'drift')) add('Hill', '0/10', false)
+      if (!g.glass && !(g.hs > 0)) add('Glassbow', '0/8', false)
+      goals.innerHTML = rows.join('')
     }
     const spec = CHARS[me.character]
     const hp = me.hp

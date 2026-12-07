@@ -1,8 +1,8 @@
 # Ultra Generation
 
-A browser 2v2 arena shooter. The page is a Vite app. A WebSocket on the same port runs the match, so two tabs on this machine can fight. Empty slots are filled with bots.
+A browser 2v2 arena shooter. You and one teammate fight two opponents. Bots fill the empty spots.
 
-## Run
+## Play on your computer
 
 ```bash
 npm install
@@ -11,17 +11,26 @@ npm run dev
 
 Open http://localhost:5173
 
-`npm test` runs the simulation checks. `npm run build` writes the production page into `dist`. `npm start` serves that build. The match socket is `/api/ws` on that same server, including the hosted app, not only `npm run dev`.
+**Deploy** starts a match right away. It is a 2v2 with bots, on this computer. There is no room code.
 
-## A second player
+**Private room** opens a lobby and shows a four-letter code. Friends join with that code. The host presses **Start match** when the room is ready.
 
-Quick play starts the match immediately and shows a four-letter room code in the HUD (`Room ABCD · second tab can join`). Another tab, or another computer that can reach this host, opens the same URL and uses **Join** with that code. A human who joins replaces a bot.
+**Join** is for that four-letter code. You take a bot's spot in the room.
 
-**Private room** waits in a lobby until the host presses **Start match**.
+## The built page
+
+```bash
+npm run build
+npm start
+```
+
+`npm run build` writes the page into `dist`. `npm start` serves that folder, not the dev server. The match socket is `/api/ws` on the same server.
+
+`npm test` checks the match rules.
 
 ## Controls
 
-Click the canvas to capture the mouse.
+Click the picture to capture the mouse.
 
 | Input | Action |
 | --- | --- |
@@ -32,6 +41,7 @@ Click the canvas to capture the mouse.
 | Left click | Fire |
 | Right click | Aim down sights |
 | F | Ability |
+| C | Gadget |
 | Q | Super |
 | V | Melee |
 | R | Reload |

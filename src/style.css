@@ -81,7 +81,7 @@ h2 {
 }
 
 .lede { color: var(--muted); line-height: 1.35; max-width: 42ch; margin: 8px 0 4px; font-size: 13px; }
-.fine { margin-top: 6px; color: #8d9088; font-size: 12px; line-height: 1.45; max-width: 46ch; }
+.fine { margin-top: 8px; color: #8d9088; font-size: 12px; line-height: 1.35; max-width: none; }
 .err { min-height: 1.2em; color: var(--danger); font-size: 13px; }
 
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
@@ -207,11 +207,11 @@ button.ghost:hover, .join button:hover, .card:hover, .modes button:hover { borde
   position: absolute;
   top: 48px;
   left: 22px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1px 14px;
-  width: 340px;
-  font-size: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 180px;
+  font-size: 11px;
   letter-spacing: 0.04em;
   color: rgba(235, 230, 220, 0.72);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
