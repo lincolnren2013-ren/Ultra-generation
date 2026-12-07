@@ -299,7 +299,7 @@ function dress(rig, character, spec, team) {
     metalness: 0.12,
     roughness: 0.16,
   })
-  peg(head, [14, 3.2, 1.2], face, new THREE.Vector3(0, 3, -10))
+  if (!kitVisor) peg(head, [14, 3.2, 1.2], face, new THREE.Vector3(0, 3, -10))
   const core = new THREE.MeshStandardMaterial({
     color: tone.skin,
     roughness: 0.72,
@@ -310,15 +310,15 @@ function dress(rig, character, spec, team) {
   })
   const spine = rig.getObjectByName('mixamorigSpine')
   const spine1 = rig.getObjectByName('mixamorigSpine1')
-  peg(spine, [28, 22, 14], core, new THREE.Vector3(0, -6, -5))
-  peg(spine1, [28, 18, 13], core, new THREE.Vector3(0, -2, -4))
-  skinLimb(rig, 'mixamorigHips', 'mixamorigSpine', 20, core)
-  skinLimb(rig, 'mixamorigNeck', 'mixamorigHead', 11, core)
+  peg(spine, [20, 14, 9], core, new THREE.Vector3(0, -6, -5))
+  peg(spine1, [18, 12, 8], core, new THREE.Vector3(0, -2, -4))
+  skinLimb(rig, 'mixamorigHips', 'mixamorigSpine', 14, core)
+  skinLimb(rig, 'mixamorigNeck', 'mixamorigHead', 8, core)
   for (const side of ['Left', 'Right']) {
-    skinLimb(rig, `mixamorig${side}Arm`, `mixamorig${side}ForeArm`, 10, core)
-    skinLimb(rig, `mixamorig${side}ForeArm`, `mixamorig${side}Hand`, 8, core)
-    skinLimb(rig, `mixamorig${side}UpLeg`, `mixamorig${side}Leg`, 13, core)
-    skinLimb(rig, `mixamorig${side}Leg`, `mixamorig${side}Foot`, 9, core)
+    skinLimb(rig, `mixamorig${side}Arm`, `mixamorig${side}ForeArm`, 7, core)
+    skinLimb(rig, `mixamorig${side}ForeArm`, `mixamorig${side}Hand`, 6, core)
+    skinLimb(rig, `mixamorig${side}UpLeg`, `mixamorig${side}Leg`, 9, core)
+    skinLimb(rig, `mixamorig${side}Leg`, `mixamorig${side}Foot`, 6, core)
   }
   if (character === 'quill') {
     const accent = new THREE.MeshStandardMaterial({

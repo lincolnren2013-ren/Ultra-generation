@@ -263,8 +263,7 @@ document.getElementById('deploy').addEventListener('click', () => {
   gate.hidden = true
   menu.hidden = true
   hudEl.hidden = false
-  const lock = canvas.requestPointerLock?.()
-  if (lock && typeof lock.catch === 'function') lock.catch(() => {})
+  askLock()
   deploy(true)
 })
 document.getElementById('host').addEventListener('click', () => { audio.ui(); deploy(false) })
@@ -524,22 +523,18 @@ const kick = { pitch: 0, yaw: 0, recover: 8 }
 function settleKick(dt) {
   if (!kick.pitch && !kick.yaw) return
   const k = 1 - Math.exp(-kick.recover * dt)
-  const dp = kick.pitch * k
-  const dy = kick.yaw * k
-  kick.pitch -= dp
-  kick.yaw -= dy
-  look.pitch -= dp
-  look.yaw -= dy
+  kick.pitch -= kick.pitch * k
+  kick.yaw -= kick.yaw * k
+  if (Math.abs(kick.pitch) < 0.0004) kick.pitch = 0
+  if (Math.abs(kick.yaw) < 0.0004) kick.yaw = 0
 }
 
 function addKick(weapon, aim) {
-  const p = weapon.recoil * (aim ? 0.01 : 0.016)
-  const y = (Math.random() * 2 - 1) * weapon.recoilYaw * 0.06
-  kick.pitch += p
-  kick.yaw += y
+  const p = weapon.recoil * (aim ? 0.008 : 0.014)
+  const y = (Math.random() * 2 - 1) * weapon.recoilYaw * 0.03
+  kick.pitch = Math.min(0.05, kick.pitch + p)
+  kick.yaw = Math.max(-0.03, Math.min(0.03, kick.yaw + y))
   kick.recover = weapon.recover || 8
-  look.pitch += p
-  look.yaw += y
 }
 
 function sampleInput() {
@@ -565,7 +560,7 @@ function sampleInput() {
 }
 
 function simTick() {
-  if (!playing || !snap || !predicted || !engaged || paused) return
+  if (!playing || !snap || !predicted || paused || document.hidden) return
   if (snap.phase === 'end' || snap.phase === 'lobby') return
   settleKick(1 / 60)
   if (localMatch) {
@@ -627,27 +622,73 @@ window.addEventListener('keyup', (e) => {
   keys[e.code] = false
   if (e.code === 'Tab') hud.board(snap, currentMe(), false)
 })
+let swallowLook = 0
+
+function askLock() {
+  if (document.pointerLockElement === canvas) return
+  if (typeof canvas.requestPointerLock !== 'function') {
+    if (playing && !paused) gate.hidden = false
+    return
+  }
+  swallowLook = 1
+  const lock = canvas.requestPointerLock()
+  if (lock && typeof lock.catch === 'function') {
+    lock.catch(() => {
+      swallowLook = 0
+      if (playing && !paused && document.pointerLockElement !== canvas) gate.hidden = false
+    })
+  }
+}
+
+function showAimGate() {
+  const title = gate.querySelector('h2')
+  if (title) title.textContent = 'Click to aim'
+  gate.hidden = false
+}
+
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === canvas) {
+    swallowLook = 1
+    return
+  }
+  if (playing && !paused && snap && snap.phase !== 'end' && snap.phase !== 'lobby') showAimGate()
+})
+
 canvas.addEventListener('contextmenu', (e) => e.preventDefault())
-canvas.addEventListener('mousedown', (e) => {
-  if (!playing) return
+canvas.addEventListener('pointerdown', (e) => {
+  if (!playing || paused) return
+  if (canvas.setPointerCapture) {
+    try { canvas.setPointerCapture(e.pointerId) } catch { /* the lock owns the pointer */ }
+  }
   engage()
   if (e.button === 0) buttons.fire = true
   if (e.button === 2) buttons.aim = true
 })
-window.addEventListener('mouseup', (e) => {
+function releasePointer(e) {
+  if (e.button === 0 && (e.buttons & 1)) return
+  if (e.button === 2 && (e.buttons & 2)) return
   if (e.button === 0) buttons.fire = false
   if (e.button === 2) buttons.aim = false
-})
+}
+canvas.addEventListener('pointerup', releasePointer)
+canvas.addEventListener('pointercancel', releasePointer)
 canvas.addEventListener('mousemove', (e) => {
-  if (!playing || !engaged || paused) return
-  if (document.pointerLockElement === canvas || debug || engaged) {
-    look.yaw -= e.movementX * sens
-    look.pitch -= e.movementY * sens
-    look.pitch = Math.max(-1.35, Math.min(1.35, look.pitch))
+  if (!playing || paused) return
+  const locked = document.pointerLockElement === canvas
+  if (!locked && !debug) return
+  if (swallowLook > 0) {
+    swallowLook -= 1
+    return
   }
+  look.yaw -= e.movementX * sens
+  look.pitch -= e.movementY * sens
+  look.pitch = Math.max(-1.35, Math.min(1.35, look.pitch))
 })
 canvas.addEventListener('click', () => {
-  if (playing) engage()
+  if (playing && !paused) engage()
+})
+gate.addEventListener('click', () => {
+  if (playing && !paused) engage()
 })
 
 function engage() {
@@ -655,8 +696,7 @@ function engage() {
   engaged = true
   gate.hidden = true
   audio.unlock()
-  const lock = canvas.requestPointerLock?.()
-  if (lock && typeof lock.catch === 'function') lock.catch(() => {})
+  askLock()
 }
 
 document.getElementById('resume').addEventListener('click', () => {
@@ -738,6 +778,10 @@ function displayMe() {
 let last = performance.now()
 let acc = 0
 let pingAt = 0
+document.addEventListener('visibilitychange', () => {
+  last = performance.now()
+  acc = 0
+})
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000)
   last = now
@@ -759,6 +803,7 @@ function frame(now) {
     selfId,
     predicted: engaged ? predicted : null,
     look,
+    recoil: { pitch: kick.pitch, yaw: kick.yaw },
     engaged,
     menuCharacter: character,
     events: visualEvents,

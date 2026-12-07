@@ -27,7 +27,7 @@ export function createView(canvas) {
   renderer.setSize(window.innerWidth, window.innerHeight)
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.12
+  renderer.toneMappingExposure = 0.96
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
@@ -36,15 +36,15 @@ export function createView(canvas) {
   scene.fog = new THREE.Fog(FOG, 28, 78)
   const pmrem = new THREE.PMREMGenerator(renderer)
   scene.environment = pmrem.fromScene(environmentScene(), 0.04).texture
-  scene.environmentIntensity = 0.72
+  scene.environmentIntensity = 0.55
   pmrem.dispose()
 
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.08, 260)
   camera.rotation.order = 'YXZ'
 
-  const hemi = new THREE.HemisphereLight('#c9a0ff', '#e6b15a', 1.45)
+  const hemi = new THREE.HemisphereLight('#c9a0ff', '#e6b15a', 0.92)
   scene.add(hemi)
-  const sun = new THREE.DirectionalLight('#ffd27a', 2.6)
+  const sun = new THREE.DirectionalLight('#ffd27a', 1.65)
   sun.position.set(22, 28, 14)
   sun.castShadow = false
   sun.shadow.mapSize.set(2048, 2048)
@@ -58,13 +58,13 @@ export function createView(canvas) {
   sun.shadow.normalBias = 0.025
   sun.shadow.radius = 2
   scene.add(sun)
-  const fill = new THREE.DirectionalLight('#7ee7ff', 0.85)
+  const fill = new THREE.DirectionalLight('#7ee7ff', 0.42)
   fill.position.set(-22, 16, -10)
   scene.add(fill)
-  const rim = new THREE.DirectionalLight('#ff6ad5', 0.4)
+  const rim = new THREE.DirectionalLight('#ff6ad5', 0.22)
   rim.position.set(-4, 10, 20)
   scene.add(rim)
-  const gunLight = new THREE.PointLight('#fff6ea', 3.2, 4.2, 2)
+  const gunLight = new THREE.PointLight('#fff6ea', 1.5, 3.4, 2)
   gunLight.position.set(0.15, 0.22, -0.15)
   camera.add(gunLight)
 
@@ -221,22 +221,23 @@ export function createView(canvas) {
       ? { group: buildMelee('hookblade'), muzzle: null, gltf: true }
       : buildWeapon(id)
     if (meleeHold) gun.muzzle = gun.group.userData.muzzle || null
+    const arm = buildViewArm(armColor)
+    arm.position.set(0.16, -0.23, -0.46)
+    arm.rotation.set(0.35, 0.2, 0.15)
     if (meleeHold) {
-      gun.group.rotation.set(-0.85, Math.PI - 0.25, 0.55)
-      gun.group.position.set(0.18, -0.14, -0.42)
+      gun.group.rotation.set(0, Math.PI, 0)
+      gun.group.position.set(0.16, -0.16, -0.42)
       gun.group.scale.setScalar(1)
-      viewRoot.add(gun.group)
+      viewRoot.add(arm, gun.group)
     } else if (gun.gltf) {
-      gun.group.rotation.set(0.2, Math.PI - 0.42, 0.05)
-      gun.group.position.set(0.2, -0.2, -0.46)
+      gun.group.rotation.set(0, Math.PI, 0)
+      gun.group.position.set(0.16, -0.18, -0.5)
       gun.group.scale.setScalar(1)
-      viewRoot.add(gun.group)
+      viewRoot.add(arm, gun.group)
     } else {
-      gun.group.rotation.set(0.06, 1.05, -0.18)
-      gun.group.position.set(0.22, -0.16, -0.38)
+      gun.group.rotation.set(0, 0, 0)
+      gun.group.position.set(0.2, -0.16, -0.42)
       gun.group.scale.setScalar(1.85)
-      const arm = buildViewArm(armColor)
-      arm.position.set(0.02, -0.08, 0.02)
       viewRoot.add(arm, gun.group)
     }
     muzzle = gun.muzzle
@@ -503,13 +504,14 @@ export function createView(canvas) {
         viewRoot.visible = frame.engaged
         const speed = pred ? Math.hypot(pred.vel.x, pred.vel.z) : 0
         bob += dt * (3 + speed)
-        kick = Math.max(0, kick - dt * 8)
+        kick = Math.max(0, kick - dt * 9)
         viewRoot.position.set(
           0.04 + Math.cos(bob * 0.5) * 0.006,
-          -0.12 - (crouched ? 0.06 : 0) + Math.abs(Math.sin(bob)) * 0.01 * Math.min(1, speed / 5) - kick * 0.015,
-          -0.18 - kick * 0.04,
+          -0.12 - (crouched ? 0.06 : 0) + Math.abs(Math.sin(bob)) * 0.01 * Math.min(1, speed / 5),
+          -0.18 - Math.min(0.015, kick * 0.008),
         )
-        viewRoot.rotation.x = kick * 0.35
+        const recoil = frame.recoil || { pitch: 0, yaw: 0 }
+        viewRoot.rotation.set(recoil.pitch || 0, 0, (recoil.yaw || 0) * 0.5)
       }
 
       const ids = new Set((snap.shields || []).map((s) => s.id))
